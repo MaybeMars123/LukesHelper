@@ -20,7 +20,7 @@ encoding.default = "CP1251"
 local u8 = encoding.UTF8
 
 local ROOT = getWorkingDirectory()
-local IS_MOBILE = (MONET_VERSION ~= nil) or (ROOT:sub(1, 1) == "/")
+local IS_MOBILE = (MONET_VERSION ~= nil) or (NEOM_VERSION ~= nil) or (NEO_VERSION ~= nil) or (ROOT:sub(1, 1) == "/")
 local SEP = IS_MOBILE and "/" or "\\"
 local CONFIG_PATH = ROOT .. SEP .. "config" .. SEP .. "PoliceHelperMobile.json"
 local DATA_DIR = ROOT .. SEP .. "PoliceHelper" .. SEP .. "data" .. SEP
@@ -646,7 +646,7 @@ do
             return
         end
         if not downloadUrlToFile then
-            U.state = "error"; U.msg = "downloadUrlToFile недоступен в этой сборке MonetLoader"
+            U.state = "error"; U.msg = "downloadUrlToFile недоступен в этой сборке NeoMLoader / MonetLoader"
             return
         end
         U.busy = true; U.state = "checking"; U.msg = "Проверяю обновления..."; U.changelog = ""
