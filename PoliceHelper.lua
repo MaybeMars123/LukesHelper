@@ -1,6 +1,6 @@
 script_name("Luke's Helper")
 script_author("Antigravity")
-script_version("4.6")
+script_version("5.0")
 
 local imgui    = require("mimgui")
 local encoding = require("encoding")
@@ -26,7 +26,8 @@ local DATA_DIR = ROOT .. "\\PoliceHelper\\data\\"
 local BG_DIR = ROOT .. "\\PoliceHelper\\backgrounds\\"
 
 local function chat(text)
-    sampAddChatMessage(u8:decode("{4DA6FF}[Luke's Helper]{FFFFFF} " .. text), -1)
+    if not sampAddChatMessage then return end
+    pcall(sampAddChatMessage, u8:decode("{4DA6FF}[Luke's Helper]{FFFFFF} " .. tostring(text or "")), -1)
 end
 
 local function ic(name)
@@ -317,6 +318,51 @@ local DEFAULT_ACTIONS = {
 
     A("siren", "Мигалки вкл/выкл", "", false, "traffic", [[
 {siren}]]),
+
+    A("arrest_step", "Пошаговый арест (с паузами)", "{id}", false, "arrest", [[
+/do Наручники закреплены на тактическом поясе.
+/todo Не двигайтесь, вы задержаны*надевая наручники на запястья
+/cuff {id}
+/gotome {id}
+{pause:Шаг 2: Провести полный обыск}
+/do Резиновые перчатки на тактическом поясе.
+/me надел{sex} перчатки и тщательно обыскал{sex} задержанного
+/frisk {id}
+{pause:Шаг 3: Зачитать права Миранды}
+Вы имеете право хранить молчание. Всё, что вы скажете, может быть использовано против вас в суде.
+Вы имеете право на один телефонный звонок и присутствие адвоката при допросе.
+Вам ясны ваши права?
+{pause:Шаг 4: Посадить в служебный транспорт}
+/me открыл{sex} заднюю дверь служебного авто и усадил{sex} задержанного внутрь
+/incar {id} 3
+/me закрыл{sex} дверь транспорта
+{pause:Шаг 5: Передать в КПЗ (/arrest)}
+/me вводит данные задержанного в бортовой компьютер и оформляет протокол
+/arrest]]),
+
+    A("delo", "Осмотр места преступления (/delo)", "", false, "search", [[
+/do Сотрудник прибыл на место происшествия. - | {my_nick}[{my_id}]
+/todo Такс, что же здесь произошло?*осматривая место происшествия
+/me внимательно осматривает округу и изучает следы
+{pause:Собрать и зафиксировать улики}
+/do На поясе резиновые перчатки и зип-пакеты для улик.
+/me надел{sex} перчатки, аккуратно собрал{sex} улики и поместил{sex} их в зип-пакет
+/me зафиксировал{sex} место происшествия на служебную камеру
+{pause:Завершить осмотр и внести в КПК}
+/me достал{sex} КПК и внёс{sex} данные осмотра в базу дела {tag}
+/do Протокол осмотра места преступления сохранён.]]),
+
+    A("interrog", "Проведение допроса (с паузами)", "{id}", false, "arrest", [[
+/do В допросной установлена камера видеонаблюдения и диктофон.
+/me включил{sex} диктофон и проверил{sex} запись камеры
+Здравствуйте, {ru_nick}. Я {rank} {ru_name}, {tag}. Ведётся аудио- и видеозапись.
+Напоминаю, вы имеете право хранить молчание и воспользоваться услугами адвоката.
+{pause:Задать вопросы по делу и выслушать ответы}
+/me внимательно выслушал{sex} показания и внёс{sex} их в протокол допроса
+/do Показания зафиксированы в электронном протоколе.
+{pause:Подписать протокол и завершить допрос}
+Прошу ознакомиться с протоколом и поставить подпись.
+/me сохранил{sex} протокол допроса и остановил{sex} запись диктофона]]),
 }
 
 local DEFAULT_CAT_BY_CMD = {}
@@ -436,7 +482,7 @@ local C_DIM        = imgui.ImVec4(0.550, 0.595, 0.675, 1.00)
 -- =====================================================================
 local settings = {
     rp = true, delayMs = 1000, hotkeys = true, autoNearest = true,
-    server = "auto", sex = "", ruName = "", rank = "Сотрудник", tag = "ЛСПД", callsign = "Офицер",
+    server = "auto", sex = "", ruName = "", rank = "Сотрудник", rankNum = 0, tag = "ЛСПД", callsign = "Офицер",
     aimMode = true, aimHud = true, aimMarker = true, aimMaxDist = 20, aimHoldSec = 5, aimHudPos = 1,
     patrolHud = false, patrolRemind = true, patrolRemindMin = 10,
     patrolType = "LINCOLN", patrolUnitNum = "10", patrolPartner = "", patrolStatus = "CODE 4",
@@ -463,7 +509,12 @@ local settings = {
     pieBgR = 0.08, pieBgG = 0.10, pieBgB = 0.15,
     pieHovR = 0.22, pieHovG = 0.52, pieHovB = 0.96,
     pieTxtR = 0.94, pieTxtG = 0.96, pieTxtB = 1.00,
-    updateUrl = "https://raw.githubusercontent.com/MaybeMars123/LukesHelper/main/PoliceHelper.lua"
+    updateUrl = "https://raw.githubusercontent.com/MaybeMars123/LukesHelper/main/PoliceHelper.lua",
+    -- v5.0: Умный штурман, Отчёты/скрины
+    navAlert = true,
+    screenHotkeyEnabled = true, screenHotkeyVk = 0x78, screenSendTime = true,
+    screenAutoUpload = false, screenUploadHost = "catbox", imgbbApiKey = "",
+    reportTpl = 1, reportCustomTpl = ""
 }
 
 local actions = {}
@@ -482,12 +533,17 @@ local SMART = {
     step1066 = 0,
     lastSendTime = 0,
     pursuit = { active = false, targetId = -1, targetNick = "", lastZone = "", lastPing = 0 },
-    autoSport = { lastCar = nil, enterCar = nil, enterAt = 0, pending = false, tries = 0, ts = 0 },
+    autoSport = { lastCar = nil, enterCar = nil, enterAt = 0, pending = false, tries = 0, ts = 0, cooldown = 3.6, nextTryAt = 0, lastSentAt = 0 },
     autoFind  = { active = false, id = -1, nick = "", lastSend = 0, nextAt = 0, pausedNear = false, count = 0, suppressUntil = 0 },
     pieConfig = {},
     pieSelGrp = 1,
     pieGrpNameBuf = imgui.new.char[64](),
-    focusMenuSetTab = false
+    focusMenuSetTab = false,
+    focusSetTab = 0,
+    focusGfxTab = 0,
+    focusRefTab = 0,
+    globalSearchBuf = imgui.new.char[96](),
+    intProgress = {}
 }
 
 do
@@ -551,7 +607,8 @@ do
         clr = "CHECK", fd = "LOCATION_DOT", prs = "CROSSHAIRS", z = "HOURGLASS",
         ts = "RECEIPT", mr = "BOOK", um = "MASK", bt = "KEY", agenda = "FILE_LINES",
         ss = "VOLUME_HIGH", ["55"] = "TRAFFIC_LIGHT", ["66"] = "TRIANGLE_EXCLAMATION",
-        bk = "BELL", camon = "VIDEO", camoff = "CAMERA", siren = "SIREN_ON"
+        bk = "BELL", camon = "VIDEO", camoff = "CAMERA", siren = "SIREN_ON",
+        arrest_step = "SHIELD", delo = "MAGNIFYING_GLASS", interrog = "COMMENT"
     }
 
     SMART.PIE_BUILTINS = {
@@ -652,9 +709,62 @@ do
     -- АВТООБНОВЛЕНИЕ ПО КНОПКЕ (GitHub Raw / version.json / Google Диск)
     -- =================================================================
     SMART.UPD = {
-        curVer = "4.6", state = "idle", remoteVer = nil, dlUrl = nil,
+        curVer = "5.0", state = "idle", remoteVer = nil, dlUrl = nil,
         defaultUrl = "https://raw.githubusercontent.com/MaybeMars123/LukesHelper/main/PoliceHelper.lua",
         changelog = "", msg = "Нажми «Проверить обновления»", busy = false
+    }
+
+    -- v5.0 Состояние новых модулей (внутри SMART — 0 новых top-level local!)
+    SMART.stepPause = {
+        active = false, resume = false, hint = "", cmdName = "",
+        step = 0, total = 0, openedAt = 0
+    }
+    SMART.nav = {
+        active = false, nick = "", id = -1, channel = "/r", text = "", t = 0, dur = 25.0
+    }
+    SMART.statsFill = {
+        waiting = false, startedAt = 0, lastMsg = ""
+    }
+    SMART.cfgShare = {
+        cbActions = imgui.new.bool(true),
+        cbPie = imgui.new.bool(true),
+        cbDep = imgui.new.bool(true),
+        cbInterview = imgui.new.bool(true),
+        cbGfx = imgui.new.bool(true),
+        codeBuf = imgui.new.char[65536](),
+        statusMsg = "", statusOk = true
+    }
+    SMART.report = {
+        items = {},
+        selCat = 1,
+        tplIdx = 1,
+        capturingKey = false,
+        manualDescBuf = imgui.new.char[192](),
+        manualUrlBuf = imgui.new.char[256](),
+        customTplBuf = imgui.new.char[2048](),
+        imgbbKeyBuf = imgui.new.char[96](),
+        previewBuf = imgui.new.char[8192](),
+        urlEditIdx = 0,
+        urlEditBuf = imgui.new.char[256](),
+        pendingUploads = {},
+        uiScreenEn = imgui.new.bool(true),
+        uiScreenTime = imgui.new.bool(true),
+        uiScreenUp = imgui.new.bool(false),
+        uiNavAlert = imgui.new.bool(true),
+    }
+    SMART.leader = {
+        interviewOpen = imgui.new.bool(false),
+        fastOpen = imgui.new.bool(false),
+        rankBuf = imgui.new.int(2),
+        reasonBuf = imgui.new.char[128](),
+        govBuf = imgui.new.char[192](),
+        cfg = { main = {}, extra = {}, refusals = {} },
+        edKind = "extra",
+        edIdx = 0,
+        edLabelBuf = imgui.new.char[96](),
+        edTextBuf = imgui.new.char[1024](),
+        intProgressTargetId = -1,
+        customRefusalBuf = imgui.new.char[160](),
     }
 
     function SMART.normalizeUpdateUrl(raw)
@@ -857,6 +967,7 @@ local setBuf = {
 }
 local ui = {
     rp = imgui.new.bool(true), hotkeys = imgui.new.bool(true),
+    rankNum = imgui.new.int(0),
     autoNearest = imgui.new.bool(true), delayMs = imgui.new.int(1000),
     aimMode = imgui.new.bool(true), aimHud = imgui.new.bool(true),
     aimMarker = imgui.new.bool(true), aimMaxDist = imgui.new.int(20), aimHoldSec = imgui.new.int(5),
@@ -1036,23 +1147,25 @@ local function applyAccentColors(ar, ag, ab, g1, g2)
         if imgui.SwitchContext then pcall(imgui.SwitchContext) end
         local ok, st = pcall(imgui.GetStyle)
         if ok and st then
-            st.Colors[imgui.Col.Border]               = C_BORDER
-            st.Colors[imgui.Col.Button]               = C_BTN
-            st.Colors[imgui.Col.ButtonHovered]        = C_BTN_HOV
-            st.Colors[imgui.Col.ButtonActive]         = C_BTN_ACT
-            st.Colors[imgui.Col.Header]               = imgui.ImVec4(ar * 0.42, ag * 0.42, ab * 0.42, 0.45)
-            st.Colors[imgui.Col.HeaderHovered]        = imgui.ImVec4(ar * 0.58, ag * 0.58, ab * 0.58, 0.65)
-            st.Colors[imgui.Col.HeaderActive]         = imgui.ImVec4(ar * 0.72, ag * 0.72, ab * 0.72, 0.85)
-            st.Colors[imgui.Col.CheckMark]            = C_ACCENT_LT
-            st.Colors[imgui.Col.SliderGrab]           = C_ACCENT
-            st.Colors[imgui.Col.SliderGrabActive]     = C_ACCENT_LT
-            st.Colors[imgui.Col.ScrollbarGrab]        = imgui.ImVec4(1.0, 1.0, 1.0, 0.18)
-            st.Colors[imgui.Col.ScrollbarGrabHovered] = imgui.ImVec4(1.0, 1.0, 1.0, 0.30)
-            if imgui.Col.Tab then
-                st.Colors[imgui.Col.Tab]        = C_BG_CARD
-                st.Colors[imgui.Col.TabHovered] = C_BTN_HOV
-                st.Colors[imgui.Col.TabActive]  = imgui.ImVec4(ar * 0.54, ag * 0.54, ab * 0.54, 0.96)
-            end
+            pcall(function()
+                st.Colors[imgui.Col.Border]               = C_BORDER
+                st.Colors[imgui.Col.Button]               = C_BTN
+                st.Colors[imgui.Col.ButtonHovered]        = C_BTN_HOV
+                st.Colors[imgui.Col.ButtonActive]         = C_BTN_ACT
+                st.Colors[imgui.Col.Header]               = imgui.ImVec4(ar * 0.42, ag * 0.42, ab * 0.42, 0.45)
+                st.Colors[imgui.Col.HeaderHovered]        = imgui.ImVec4(ar * 0.58, ag * 0.58, ab * 0.58, 0.65)
+                st.Colors[imgui.Col.HeaderActive]         = imgui.ImVec4(ar * 0.72, ag * 0.72, ab * 0.72, 0.85)
+                st.Colors[imgui.Col.CheckMark]            = C_ACCENT_LT
+                st.Colors[imgui.Col.SliderGrab]           = C_ACCENT
+                st.Colors[imgui.Col.SliderGrabActive]     = C_ACCENT_LT
+                st.Colors[imgui.Col.ScrollbarGrab]        = imgui.ImVec4(1.0, 1.0, 1.0, 0.18)
+                st.Colors[imgui.Col.ScrollbarGrabHovered] = imgui.ImVec4(1.0, 1.0, 1.0, 0.30)
+                if imgui.Col.Tab then
+                    st.Colors[imgui.Col.Tab]        = C_BG_CARD
+                    st.Colors[imgui.Col.TabHovered] = C_BTN_HOV
+                    st.Colors[imgui.Col.TabActive]  = imgui.ImVec4(ar * 0.54, ag * 0.54, ab * 0.54, 0.96)
+                end
+            end)
         end
     end
 end
@@ -1082,13 +1195,15 @@ local function applyTheme()
         if imgui.SwitchContext then pcall(imgui.SwitchContext) end
         local ok, st = pcall(imgui.GetStyle)
         if ok and st then
-            st.WindowRounding = rnd
-            st.ChildRounding  = math.max(0, math.floor(rnd * 0.80))
-            st.FrameRounding  = math.max(0, math.floor(rnd * 0.65))
-            st.WindowBorderSize = settings.uiBorder or 1.0
-            st.ChildBorderSize  = math.min(1.2, settings.uiBorder or 1.0)
-            st.Colors[imgui.Col.WindowBg] = C_BG_MAIN
-            st.Colors[imgui.Col.ChildBg]  = C_BG_CARD
+            pcall(function()
+                st.WindowRounding = rnd
+                st.ChildRounding  = math.max(0, math.floor(rnd * 0.80))
+                st.FrameRounding  = math.max(0, math.floor(rnd * 0.65))
+                st.WindowBorderSize = settings.uiBorder or 1.0
+                st.ChildBorderSize  = math.min(1.2, settings.uiBorder or 1.0)
+                st.Colors[imgui.Col.WindowBg] = C_BG_MAIN
+                st.Colors[imgui.Col.ChildBg]  = C_BG_CARD
+            end)
         end
     end
 
@@ -1123,26 +1238,31 @@ local function copyDefaults()
     radio = {}
     for i, r in ipairs(DEFAULT_RADIO) do radio[i] = r end
     SMART.resetPieDefaults()
+    if SMART.resetLeaderDefaults then SMART.resetLeaderDefaults() end
 end
 
 save = function()
-    local dir = ROOT .. "\\config"
-    if not doesDirectoryExist(dir) then createDirectory(dir) end
-    local f = io.open(CONFIG_PATH, "w")
-    if not f then return end
-    local ok, enc = pcall(cjson.encode, {
-        version = 4, settings = settings, actions = actions, radio = radio, notes = notes, dossier = SMART.dossier, pieConfig = SMART.pieConfig
-    })
-    if ok then f:write(enc) end
-    f:close()
+    pcall(function()
+        local dir = ROOT .. "\\config"
+        if not doesDirectoryExist(dir) then createDirectory(dir) end
+        local f = io.open(CONFIG_PATH, "w")
+        if not f then return end
+        local ok, enc = pcall(cjson.encode, {
+            version = 5, settings = settings, actions = actions, radio = radio,
+            notes = notes, dossier = SMART.dossier, pieConfig = SMART.pieConfig,
+            leaderCfg = SMART.leader and SMART.leader.cfg or nil
+        })
+        if ok and enc then f:write(enc) end
+        f:close()
+    end)
 end
 
 local function load()
     copyDefaults()
-    local f = io.open(CONFIG_PATH, "r")
-    if not f then save() return end
-    local content = f:read("*a")
-    f:close()
+    local okR, f = pcall(io.open, CONFIG_PATH, "r")
+    if not okR or not f then save() return end
+    local okRead, content = pcall(function() local c = f:read("*a"); f:close(); return c end)
+    if not okRead or type(content) ~= "string" or #content == 0 then return end
     local ok, data = pcall(cjson.decode, content)
     if not ok or type(data) ~= "table" then return end
     if type(data.settings) == "table" then
@@ -1151,12 +1271,11 @@ local function load()
         end
         if settings.updateUrl == "" or tostring(settings.updateUrl):find("drive%.google%.com") then settings.updateUrl = SMART.UPD.defaultUrl end
     end
-    if (data.version == 3 or data.version == 4) and type(data.actions) == "table" and #data.actions > 0 then
-        actions = data.actions
-        -- При обновлении аккуратно добавляем недостающие базовые команды, категории и иконки
+    if (data.version == 3 or data.version == 4 or data.version == 5) and type(data.actions) == "table" and #data.actions > 0 then
+        local validActions = {}
         local existing = {}
-        for _, a in ipairs(actions) do
-            if a.cmd then
+        for _, a in ipairs(data.actions) do
+            if type(a) == "table" and type(a.cmd) == "string" and #a.cmd > 0 then
                 existing[a.cmd] = true
                 if not a.cat or a.cat == "" then
                     a.cat = DEFAULT_CAT_BY_CMD[a.cmd] or "custom"
@@ -1164,8 +1283,13 @@ local function load()
                 if a.icon == nil then
                     a.icon = SMART.DEFAULT_ICON_BY_CMD[a.cmd]
                 end
+                if type(a.text) ~= "string" then a.text = "" end
+                if type(a.desc) ~= "string" then a.desc = a.cmd end
+                if type(a.args) ~= "string" then a.args = "" end
+                validActions[#validActions + 1] = a
             end
         end
+        if #validActions > 0 then actions = validActions end
         for _, da in ipairs(DEFAULT_ACTIONS) do
             if not existing[da.cmd] then
                 actions[#actions + 1] = { cmd = da.cmd, desc = da.desc, args = da.args, fast = da.fast, cat = da.cat, icon = SMART.DEFAULT_ICON_BY_CMD[da.cmd], text = da.text }
@@ -1176,16 +1300,24 @@ local function load()
     if type(data.notes) == "table" and #data.notes > 0 then notes = data.notes end
     if type(data.dossier) == "table" then SMART.dossier = data.dossier end
     if type(data.pieConfig) == "table" and #data.pieConfig > 0 then SMART.pieConfig = data.pieConfig end
+    if type(data.leaderCfg) == "table" and SMART.leader then
+        if type(data.leaderCfg.main) == "table" and #data.leaderCfg.main > 0 then SMART.leader.cfg.main = data.leaderCfg.main end
+        if type(data.leaderCfg.extra) == "table" and #data.leaderCfg.extra > 0 then SMART.leader.cfg.extra = data.leaderCfg.extra end
+        if type(data.leaderCfg.refusals) == "table" and #data.leaderCfg.refusals > 0 then SMART.leader.cfg.refusals = data.leaderCfg.refusals end
+    end
 end
 
 local function setString(buf, str)
-    local size = ffi.sizeof(buf) - 1
-    local s = (str or ""):sub(1, size)
-    ffi.copy(buf, s)
+    if not buf then return end
+    local okSz, sz = pcall(ffi.sizeof, buf)
+    if not okSz or not sz or sz <= 1 then return end
+    local s = tostring(str or ""):sub(1, sz - 1)
+    pcall(ffi.copy, buf, s)
 end
 
 local function syncUi()
     ui.rp[0], ui.hotkeys[0] = settings.rp, settings.hotkeys
+    ui.rankNum[0] = math.max(0, math.min(10, tonumber(settings.rankNum) or 0))
     ui.autoNearest[0], ui.delayMs[0] = settings.autoNearest, settings.delayMs
     ui.aimMode[0], ui.aimHud[0] = settings.aimMode, settings.aimHud
     ui.aimMarker[0], ui.aimMaxDist[0], ui.aimHoldSec[0] = settings.aimMarker, settings.aimMaxDist, settings.aimHoldSec
@@ -1221,6 +1353,19 @@ local function syncUi()
     if notes[noteUi.idx] then
         setString(noteUi.title, notes[noteUi.idx].title)
         setString(noteUi.text, notes[noteUi.idx].text)
+    end
+    if SMART.report then
+        SMART.report.uiNavAlert[0] = settings.navAlert ~= false
+        SMART.report.uiScreenEn[0] = settings.screenHotkeyEnabled ~= false
+        SMART.report.uiScreenTime[0] = settings.screenSendTime ~= false
+        SMART.report.uiScreenUp[0] = settings.screenAutoUpload == true
+        SMART.report.tplIdx = math.max(1, math.min(4, settings.reportTpl or 1))
+        setString(SMART.report.imgbbKeyBuf, settings.imgbbApiKey or "")
+        if settings.reportCustomTpl and #settings.reportCustomTpl > 0 then
+            setString(SMART.report.customTplBuf, settings.reportCustomTpl)
+        elseif ffi.string(SMART.report.customTplBuf) == "" then
+            setString(SMART.report.customTplBuf, "[B]Отчёт сотрудника {name}[/B]\nЗвание: {rank} ({tag})\nДата: {date}\n\n{items}")
+        end
     end
 end
 
@@ -1259,12 +1404,15 @@ end
 -- ИГРОКИ / КОНТЕКСТ / НАВОДКА
 -- =====================================================================
 local function myId()
-    local _, id = sampGetPlayerIdByCharHandle(PLAYER_PED)
-    return id
+    if not PLAYER_PED then return 0 end
+    local ok, _, id = pcall(sampGetPlayerIdByCharHandle, PLAYER_PED)
+    return (ok and id) or 0
 end
 
 local function playerName(id)
-    return sampGetPlayerNickname(id) or "?"
+    if not id or id < 0 then return "?" end
+    local ok, n = pcall(sampGetPlayerNickname, id)
+    return (ok and n) or "?"
 end
 
 local function detectCarPartners()
@@ -1467,7 +1615,9 @@ end
 local CITY_NAMES = { [0] = "Вне города", [1] = "Лос-Сантос", [2] = "Сан-Фиерро", [3] = "Лас-Вентурас" }
 
 local function currentZone()
-    local x, y, z = getCharCoordinates(PLAYER_PED)
+    if not PLAYER_PED then return "Сан-Андреас" end
+    local okC, x, y, z = pcall(getCharCoordinates, PLAYER_PED)
+    if not okC or not x then return "Сан-Андреас" end
     local zt = loadZones()
     if zt then
         for _, v in ipairs(zt) do
@@ -1481,26 +1631,39 @@ local function currentZone()
 end
 
 local function currentCity()
+    if not PLAYER_PED then return "Сан-Андреас" end
     local ok, cid = pcall(getCityPlayerIsIn, PLAYER_PED)
     return (ok and CITY_NAMES[cid]) or "Сан-Андреас"
 end
 
 local function nearestCarName()
-    local px, py, pz = getCharCoordinates(PLAYER_PED)
+    if not PLAYER_PED then return "транспорт" end
+    local okC, px, py, pz = pcall(getCharCoordinates, PLAYER_PED)
+    if not okC or not px then return "транспорт" end
+    local okV, vehs = pcall(getAllVehicles)
+    if not okV or type(vehs) ~= "table" then return "транспорт" end
     local best, bestD = nil, 60
-    for _, car in ipairs(getAllVehicles()) do
-        local x, y, z = getCarCoordinates(car)
-        local d = getDistanceBetweenCoords3d(px, py, pz, x, y, z)
-        if d < bestD and not isCharInCar(PLAYER_PED, car) then bestD, best = d, car end
+    for _, car in ipairs(vehs) do
+        local okP, x, y, z = pcall(getCarCoordinates, car)
+        if okP and x then
+            local d = getDistanceBetweenCoords3d(px, py, pz, x, y, z)
+            if d < bestD and not isCharInCar(PLAYER_PED, car) then bestD, best = d, car end
+        end
     end
-    if best then return vehNames[getCarModel(best)] or "транспорт" end
+    if best then
+        local okM, mdl = pcall(getCarModel, best)
+        if okM and mdl then return vehNames[mdl] or "транспорт" end
+    end
     return "транспорт"
 end
 
 local function myCarName()
-    if isCharInAnyCar(PLAYER_PED) then
-        local car = storeCarCharIsInNoSave(PLAYER_PED)
-        return vehNames[getCarModel(car)] or "служебный транспорт"
+    if PLAYER_PED and isCharInAnyCar(PLAYER_PED) then
+        local okC, car = pcall(storeCarCharIsInNoSave, PLAYER_PED)
+        if okC and car then
+            local okM, mdl = pcall(getCarModel, car)
+            if okM and mdl then return vehNames[mdl] or "служебный транспорт" end
+        end
     end
     return "пешком"
 end
@@ -1588,16 +1751,39 @@ local function runText(text, params)
         notify("Отыгровка уже идёт", "Нажми Ctrl+Alt или /phstop для отмены", "warn", 3.0)
         return
     end
-    local lines = splitLines(text)
+    local lines = splitLines(tostring(text or ""))
+    params = params or {}
     lua_thread.create(function()
         busy, cancelFlag = true, false
         rpStep, rpTotal = 0, #lines
+        local sp = SMART.stepPause
+        sp.active, sp.resume, sp.hint = false, false, ""
         for idx, line in ipairs(lines) do
             if cancelFlag then break end
             rpStep = idx
-            if line == "{pause}" then
-                wait(1500)
-            elseif line == "{siren}" then
+            local trimL = line:match("^%s*(.-)%s*$") or ""
+            local waitMs = trimL:match("^{wait:(%d+)}$")
+            local pauseHint = trimL:match("^{pause:(.*)}$")
+            if waitMs then
+                local ms = math.max(100, math.min(15000, tonumber(waitMs) or 1000))
+                wait(ms)
+            elseif trimL == "{pause}" or pauseHint ~= nil then
+                sp.active = true
+                sp.resume = false
+                sp.hint = (pauseHint or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                sp.cmdName = tostring(params._cmd or "")
+                sp.step = idx
+                sp.total = #lines
+                sp.openedAt = os.clock()
+                local pMsg = (#sp.hint > 0) and sp.hint or "Нажми Enter или «Продолжить» для следующего шага"
+                notify("Пауза отыгровки", pMsg, "info", 3.5)
+                while sp.active and not sp.resume and not cancelFlag do
+                    wait(25)
+                end
+                sp.active = false
+                sp.resume = false
+                if cancelFlag then break end
+            elseif trimL == "{siren}" then
                 toggleSiren()
             elseif settings.rp or not isRpLine(line) then
                 -- Защита прямо во время отыгровки: если цель внезапно вышла или её ID занял другой игрок
@@ -1621,7 +1807,7 @@ local function runText(text, params)
                 if sinceLast < 0.55 then wait(math.floor((0.55 - sinceLast) * 1000)) end
                 if cancelFlag then break end
                 SMART.lastSendTime = os.clock()
-                sampSendChat(u8:decode(sentU8))
+                pcall(sampSendChat, u8:decode(sentU8))
                 local recNick = (params and params._expectedNick and params._expectedNick ~= "") and params._expectedNick
                     or (params and params.id and tonumber(params.id) and tonumber(params.id) >= 0 and sampIsPlayerConnected(tonumber(params.id)) and playerName(tonumber(params.id)))
                     or nil
@@ -1633,22 +1819,30 @@ local function runText(text, params)
                     patrol.arrests = patrol.arrests + 1
                     addLog("Арест: " .. sentU8)
                     if recNick and SMART.record then SMART.record(recNick, "Арест", "Доставлен в КПЗ") end
+                    if SMART.addReportEvent then SMART.addReportEvent("Арест", "Арест подозреваемого", recNick) end
                 elseif sentU8:match("^/writeticket%s") then
                     patrol.tickets = patrol.tickets + 1
                     addLog("Штраф: " .. sentU8)
-                    if recNick and SMART.record then SMART.record(recNick, "Штраф", sentU8:gsub("^/writeticket%s+%d+%s*", "")) end
+                    local tDet = sentU8:gsub("^/writeticket%s+%d+%s*", "")
+                    if recNick and SMART.record then SMART.record(recNick, "Штраф", tDet) end
+                    if SMART.addReportEvent then SMART.addReportEvent("Штраф", "Штраф: " .. tDet, recNick) end
                 elseif sentU8:match("^/su%s") then
                     patrol.wanteds = patrol.wanteds + 1
                     addLog("Розыск: " .. sentU8)
-                    if recNick and SMART.record then SMART.record(recNick, "Розыск", sentU8:gsub("^/su%s+%d+%s*", "")) end
+                    local sDet = sentU8:gsub("^/su%s+%d+%s*", "")
+                    if recNick and SMART.record then SMART.record(recNick, "Розыск", sDet) end
+                    if SMART.addReportEvent then SMART.addReportEvent("Розыск", "Розыск: " .. sDet, recNick) end
                 elseif sentU8:match("^/z%s+(%d+)") then
                     local zid = tonumber(sentU8:match("^/z%s+(%d+)"))
                     trackZTimer(zid)
                     if recNick and SMART.record then SMART.record(recNick, "Метка /z", "Активное преследование") end
+                elseif sentU8:match("^/r%s") and (sentU8:find("Патруль", 1, true) or sentU8:find("10-55", 1, true) or sentU8:find("Заступил", 1, true)) then
+                    if SMART.addReportEvent then SMART.addReportEvent("Доклад", sentU8:gsub("^/r%s+", ""), nil) end
                 end
                 wait(settings.delayMs)
             end
         end
+        sp.active, sp.resume = false, false
         busy, rpStep, rpTotal = false, 0, 0
     end)
 end
@@ -1695,6 +1889,7 @@ local function runAction(a, arg)
         end
         p._expectedNick = playerName(tid)
     end
+    p._cmd = a.cmd
     runText(a.text, p)
 end
 
@@ -1707,7 +1902,7 @@ end
 local function runFromMenu(a)
     local need = a.args or ""
     local st = getTargetStatus()
-    local p = { id = tostring(st.id), number = tostring(numBuf[0]), arg = ffi.string(argBuf), _expectedNick = st.nick }
+    local p = { id = tostring(st.id), number = tostring(numBuf[0]), arg = ffi.string(argBuf), _expectedNick = st.nick, _cmd = a.cmd }
     if need:find("{id}", 1, true) and not st.canAct then
         notify(st.shortBadge, st.reason, (st.status == "offline" or st.status == "swapped") and "alert" or "warn", 4.5)
         return
@@ -2002,6 +2197,10 @@ do
         pcall(sampSendChat, cmdCP)
         internalSend = false
     end
+
+    function RPCHAT.isInternalSend()
+        return internalSend
+    end
 end
 
 -- Умные модули (MDT-досье, поиск по синонимам, мастер 10-55, жалоба за офф)
@@ -2114,6 +2313,7 @@ do
         if step.cmd == "_finish" then
             settings.patrolStatus = "CODE 4"; save()
             runText("/r [" .. patrolUnitTag() .. "] Завершил" .. settings.sex .. " 10-55 в районе {zone}, CODE 4.", {})
+            if SMART.addReportEvent then SMART.addReportEvent("10-55", "Завершён трафик-стоп 10-55 (" .. currentZone() .. ")", nil) end
             SMART.step1055 = 0
             notify("10-55 завершён", "Статус юнита переключён на CODE 4", "ok", 3.0)
             return
@@ -2213,6 +2413,11 @@ do
         lowerCP(u8:decode("отсутств")), lowerCP(u8:decode("тюнинг")),
     }
 
+    local AS_CD_HINTS = {
+        lowerCP(u8:decode("подожд")), lowerCP(u8:decode("секунд")),
+        lowerCP(u8:decode("флуд")),   lowerCP(u8:decode("не так быстро")),
+    }
+
     local function isDriverNow()
         if not isCharInAnyCar(PLAYER_PED) then return false, nil end
         local car = storeCarCharIsInNoSave(PLAYER_PED)
@@ -2222,65 +2427,101 @@ do
         return false, nil
     end
 
+    local function sendAutoSportStyle(as, now)
+        local cd = as.cooldown or 3.6
+        if (now - (as.lastSentAt or 0)) < cd then return false end
+        as.ts = now
+        as.lastSentAt = now
+        as.nextTryAt = 0
+        SMART.lastSendTime = now
+        sampSendChat("/style")
+        return true
+    end
+
     function SMART.tickAutoSport(now)
         local as = SMART.autoSport
+        local cd = as.cooldown or 3.6
         local drv, car = isDriverNow()
         if not drv then
             as.lastCar, as.enterCar, as.pending = nil, nil, false
+            as.nextTryAt, as.tries = 0, 0
             return
         end
         if car ~= as.lastCar then
             as.lastCar = car
             as.pending = false
             as.tries = 0
+            as.nextTryAt = 0
             if settings.autoSport then
                 as.enterCar = car
-                as.enterAt = now + 0.90
+                as.enterAt = math.max(now + 0.90, (as.lastSentAt or 0) + cd)
             end
         end
-        if as.enterCar and as.enterCar == car and now >= as.enterAt then
+        -- Первая отправка /style после посадки за руль (с учётом 3.6с кулдауна)
+        if as.enterCar and as.enterCar == car and now >= as.enterAt and now >= (as.lastSentAt or 0) + cd then
             if settings.autoSport and not busy and not sampIsDialogActive() and not sampIsChatInputActive() then
                 as.enterCar = nil
                 as.pending = true
                 as.tries = 1
-                as.ts = now
-                SMART.lastSendTime = now
-                sampSendChat("/style")
+                sendAutoSportStyle(as, now)
             end
         end
-        if as.pending and (now - as.ts) > 3.5 then
-            as.pending = false
+        -- Запланированный повтор (Comfort -> Sport) строго не раньше 3.6с
+        if as.pending and (as.nextTryAt or 0) > 0 and now >= as.nextTryAt and now >= (as.lastSentAt or 0) + cd then
+            if settings.autoSport and not busy and not sampIsDialogActive() and not sampIsChatInputActive() then
+                as.tries = (as.tries or 1) + 1
+                sendAutoSportStyle(as, now)
+            end
+        end
+        -- Сброс ожидания, если ответ от сервера так и не пришёл
+        if as.pending then
+            if (as.nextTryAt or 0) == 0 and (now - (as.ts or 0)) > 5.0 then
+                as.pending = false
+            elseif (now - (as.ts or 0)) > 16.0 then
+                as.pending = false
+                as.nextTryAt = 0
+            end
         end
     end
 
     function SMART.onAutoSportMsg(lowCP)
         local as = SMART.autoSport
-        if not as.pending or (os.clock() - as.ts) > 3.5 then return end
+        if not as.pending then return end
+        local now = os.clock()
+        local cd = as.cooldown or 3.6
+        if (as.nextTryAt or 0) == 0 and (now - (as.ts or 0)) > 5.0 then return end
         if lowCP:find("sport", 1, true) or lowCP:find(AS_SPORT, 1, true) then
             as.pending = false
+            as.nextTryAt = 0
             notify("Auto-Sport", "Режим езды Sport включён", "ok", 2.5)
             return
         end
         if lowCP:find("comfort", 1, true) or lowCP:find(AS_COMFORT, 1, true) then
-            if as.tries < 2 then
-                as.tries = 2
-                as.ts = os.clock()
-                lua_thread.create(function()
-                    wait(650)
-                    local drv = isDriverNow()
-                    if drv and as.pending and settings.autoSport then
-                        SMART.lastSendTime = os.clock()
-                        sampSendChat("/style")
-                    end
-                end)
+            if (as.tries or 1) < 3 then
+                as.nextTryAt = math.max(now + cd, (as.lastSentAt or 0) + cd)
+                as.ts = now
             else
                 as.pending = false
+                as.nextTryAt = 0
             end
             return
+        end
+        for _, cp in ipairs(AS_CD_HINTS) do
+            if lowCP:find(cp, 1, true) then
+                if (as.tries or 1) < 3 then
+                    as.nextTryAt = math.max(now + cd, (as.lastSentAt or 0) + cd)
+                    as.ts = now
+                else
+                    as.pending = false
+                    as.nextTryAt = 0
+                end
+                return
+            end
         end
         for _, ep in ipairs(AS_ERRS) do
             if lowCP:find(ep, 1, true) then
                 as.pending = false
+                as.nextTryAt = 0
                 return
             end
         end
@@ -2399,77 +2640,83 @@ do
 end
 
 function sampev.onSendChat(msg)
-    local mode, out, hint = RPCHAT.processChat(msg)
-    if mode == "ic" and out ~= msg then
-        return { out }
-    elseif mode == "cmd" then
-        if hint then notify("RP-чат (" .. hint .. ")", u8(out):sub(1, 70), "info", 2.5) end
-        RPCHAT.sendRedirected(out)
-        return false
-    end
+    local ok, res = pcall(function()
+        local mode, out, hint = RPCHAT.processChat(msg)
+        if mode == "ic" and out ~= msg then
+            return { out }
+        elseif mode == "cmd" then
+            if hint then notify("RP-чат (" .. hint .. ")", u8(out):sub(1, 70), "info", 2.5) end
+            RPCHAT.sendRedirected(out)
+            return false
+        end
+    end)
+    if ok then return res end
 end
 
 function sampev.onSendCommand(cmd)
-    -- Отслеживаем ручной ввод /z [id]
-    local zid = cmd:match("^/[zZ]%s+(%d+)")
-    if zid then
-        trackZTimer(tonumber(zid))
-    end
-
-    local cur = cmd
-    -- Авто-тег в рации департамента (/d текст -> /d [ЛСПД] - [МЮ]: текст)
-    local dbody = cur:match("^/[dD]%s+(.+)$")
-    if dbody then
-        if settings.depAutoTag and not dbody:find("^%[") then
-            cur = u8:decode(formatDepMessage(u8(dbody)))
-            dbody = cur:match("^/[dD]%s+(.+)$") or dbody
+    local ok, res = pcall(function()
+        -- Отслеживаем ручной ввод /z [id]
+        local zid = cmd:match("^/[zZ]%s+(%d+)")
+        if zid then
+            trackZTimer(tonumber(zid))
         end
-        -- Защита от случайной отправки в гос. волну /d (опечатки, отсутствие тегов, ООС, англ. раскладка)
-        if settings.depSafe and not internalSend then
-            local now = os.clock()
-            local sameRetry = SMART.depLastBlocked and SMART.depLastBlocked.cmd == cur and (now - SMART.depLastBlocked.t) <= 6.0
-            if sameRetry then
-                SMART.depLastBlocked = nil
-            else
-                local warnReason = nil
-                local trimmed = dbody:gsub("^%s+", ""):gsub("%s+$", "")
-                if #trimmed < 4 then
-                    warnReason = "слишком короткое сообщение (мисклик?)"
-                elseif trimmed:find("((", 1, true) or trimmed:find("))", 1, true) then
-                    warnReason = "похоже на ООС-скобки (( )) в гос. волне!"
-                elseif not trimmed:find("^%[.-%]") then
-                    warnReason = "нет тегов фракции [Тег] - [Кому]: (включи Авто-тег!)"
+
+        local cur = cmd
+        -- Авто-тег в рации департамента (/d текст -> /d [ЛСПД] - [МЮ]: текст)
+        local dbody = cur:match("^/[dD]%s+(.+)$")
+        if dbody then
+            if settings.depAutoTag and not dbody:find("^%[") then
+                cur = u8:decode(formatDepMessage(u8(dbody)))
+                dbody = cur:match("^/[dD]%s+(.+)$") or dbody
+            end
+            -- Защита от случайной отправки в гос. волну /d (опечатки, отсутствие тегов, ООС, англ. раскладка)
+            if settings.depSafe and not RPCHAT.isInternalSend() then
+                local now = os.clock()
+                local sameRetry = SMART.depLastBlocked and SMART.depLastBlocked.cmd == cur and (now - SMART.depLastBlocked.t) <= 6.0
+                if sameRetry then
+                    SMART.depLastBlocked = nil
                 else
-                    -- Проверка на случайную английскую раскладку (исключая термины CODE/FBI/SWAT/LSPD/ID)
-                    local bodyOnly = trimmed:gsub("^%[.-%][^:]*:%s*", "")
-                    local cleanLat = bodyOnly:gsub("%b[]", ""):gsub("[Cc][Oo][Dd][Ee]", ""):gsub("[Ff][Bb][Ii]", "")
-                        :gsub("[Ss][Ww][Aa][Tt]", ""):gsub("[Ll][Ss][Pp][Dd]", ""):gsub("[Ss][Ff][Pp][Dd]", "")
-                        :gsub("[Ll][Vv][Pp][Dd]", ""):gsub("[Rr][Cc][Ss][Dd]", ""):gsub("[Ii][Dd]", "")
-                    local latCnt, cyrCnt = 0, 0
-                    for i = 1, #cleanLat do
-                        local b = cleanLat:byte(i)
-                        if (b >= 65 and b <= 90) or (b >= 97 and b <= 122) then latCnt = latCnt + 1
-                        elseif b >= 192 or b == 168 or b == 184 then cyrCnt = cyrCnt + 1 end
+                    local warnReason = nil
+                    local trimmed = dbody:gsub("^%s+", ""):gsub("%s+$", "")
+                    if #trimmed < 4 then
+                        warnReason = "слишком короткое сообщение (мисклик?)"
+                    elseif trimmed:find("((", 1, true) or trimmed:find("))", 1, true) then
+                        warnReason = "похоже на ООС-скобки (( )) в гос. волне!"
+                    elseif not trimmed:find("^%[.-%]") then
+                        warnReason = "нет тегов фракции [Тег] - [Кому]: (включи Авто-тег!)"
+                    else
+                        -- Проверка на случайную английскую раскладку (исключая термины CODE/FBI/SWAT/LSPD/ID)
+                        local bodyOnly = trimmed:gsub("^%[.-%][^:]*:%s*", "")
+                        local cleanLat = bodyOnly:gsub("%b[]", ""):gsub("[Cc][Oo][Dd][Ee]", ""):gsub("[Ff][Bb][Ii]", "")
+                            :gsub("[Ss][Ww][Aa][Tt]", ""):gsub("[Ll][Ss][Pp][Dd]", ""):gsub("[Ss][Ff][Pp][Dd]", "")
+                            :gsub("[Ll][Vv][Pp][Dd]", ""):gsub("[Rr][Cc][Ss][Dd]", ""):gsub("[Ii][Dd]", "")
+                        local latCnt, cyrCnt = 0, 0
+                        for i = 1, #cleanLat do
+                            local b = cleanLat:byte(i)
+                            if (b >= 65 and b <= 90) or (b >= 97 and b <= 122) then latCnt = latCnt + 1
+                            elseif b >= 192 or b == 168 or b == 184 then cyrCnt = cyrCnt + 1 end
+                        end
+                        if latCnt >= 4 and cyrCnt == 0 then
+                            warnReason = "похоже на английскую раскладку!"
+                        end
                     end
-                    if latCnt >= 4 and cyrCnt == 0 then
-                        warnReason = "похоже на английскую раскладку!"
+                    if warnReason then
+                        SMART.depLastBlocked = { cmd = cur, t = now }
+                        notify("Защита /d сработала!", warnReason .. "\nПовтори /d ещё раз за 6 сек, если точно нужно отправить.", "alert", 6.0)
+                        addLog("Защита /d: заблокировано (" .. warnReason .. ")")
+                        return false
                     end
-                end
-                if warnReason then
-                    SMART.depLastBlocked = { cmd = cur, t = now }
-                    notify("Защита /d сработала!", warnReason .. "\nПовтори /d ещё раз за 6 сек, если точно нужно отправить.", "alert", 6.0)
-                    addLog("Защита /d: заблокировано (" .. warnReason .. ")")
-                    return false
                 end
             end
         end
-    end
 
-    -- Умное RP-форматирование команд (/me, /do, /todo, /try, /s, /m, /r, /d, /w)
-    cur = RPCHAT.processCommand(cur)
-    if cur ~= cmd then
-        return { cur }
-    end
+        -- Умное RP-форматирование команд (/me, /do, /todo, /try, /s, /m, /r, /d, /w)
+        cur = RPCHAT.processCommand(cur)
+        if cur ~= cmd then
+            return { cur }
+        end
+    end)
+    if ok then return res end
 end
 
 local PAT = {
@@ -2484,91 +2731,118 @@ local PAT = {
 }
 
 function sampev.onServerMessage(color, text)
-    local cleanCP = stripColors(text)
-    local low = lowerCP(cleanCP)
-    SMART.onAutoSportMsg(low)
-    if SMART.onAutoFindMsg(low) == false then return false end
-    if not settings.radioIntercept then return end
+    local ok, res = pcall(function()
+        if type(text) ~= "string" then return end
+        local cleanCP = stripColors(text)
+        local low = lowerCP(cleanCP)
+        SMART.onAutoSportMsg(low)
+        if SMART.onAutoFindMsg(low) == false then return false end
+        if SMART.checkNavBackup then SMART.checkNavBackup(cleanCP, low) end
+        if not settings.radioIntercept then return end
 
-    -- 1. Перехват запроса на выдачу розыска в /r
-    if low:find(PAT.rozysk, 1, true) and (low:find(PAT.proshu, 1, true) or low:find(PAT.vydayte, 1, true) or low:find(PAT.obyav1, 1, true) or low:find(PAT.obyav2, 1, true)) then
-        local lvl, pid, reason = low:match(PAT.stepen)
-        if reason then
-            -- Берём оригинальный регистр причины из cleanCP
-            local origReason = cleanCP:match(".-" .. u8:decode("ричина:%s*(.+)$"))
-            if origReason then reason = origReason end
+        -- 1. Перехват запроса на выдачу розыска в /r
+        if low:find(PAT.rozysk, 1, true) and (low:find(PAT.proshu, 1, true) or low:find(PAT.vydayte, 1, true) or low:find(PAT.obyav1, 1, true) or low:find(PAT.obyav2, 1, true)) then
+            local lvl, pid, reason = low:match(PAT.stepen)
+            if reason then
+                -- Берём оригинальный регистр причины из cleanCP
+                local origReason = cleanCP:match(".-" .. u8:decode("ричина:%s*(.+)$"))
+                if origReason then reason = origReason end
+            end
+            if not pid then
+                pid, lvl, reason = cleanCP:match("[Ii][Dd]%s*(%d+)%s+(%d)%s+(.+)$")
+            end
+            if pid and lvl and reason then
+                reason = u8(reason:gsub("%s+$", ""))
+                radioReq = { id = tonumber(pid), lvl = tonumber(lvl), reason = reason, t = os.clock() }
+                notify("Запрос розыска в /r", string.format("ID %d (%d*) %s\n[Alt+Y] Выдать розыск", radioReq.id, radioReq.lvl, reason), "warn", 10.0)
+                return
+            end
         end
-        if not pid then
-            pid, lvl, reason = cleanCP:match("[Ii][Dd]%s*(%d+)%s+(%d)%s+(.+)$")
+
+        -- 2. Тревога / запрос подкрепления (CODE 0 / срочно нужна помощь)
+        if low:find("code 0", 1, true) or low:find(PAT.code0, 1, true) or low:find(PAT.help, 1, true) then
+            notify("ТРЕВОГА В РАЦИИ!", u8(cleanCP):sub(1, 90), "alert", 6.5)
         end
-        if pid and lvl and reason then
-            reason = u8(reason:gsub("%s+$", ""))
-            radioReq = { id = tonumber(pid), lvl = tonumber(lvl), reason = reason, t = os.clock() }
-            notify("Запрос розыска в /r", string.format("ID %d (%d*) %s\n[Alt+Y] Выдать розыск", radioReq.id, radioReq.lvl, reason), "warn", 10.0)
+    end)
+    if ok then return res end
+end
+
+function sampev.onShowDialog(dialogId, style, title, btn1, btn2, text)
+    pcall(function()
+        local sf = SMART.statsFill
+        if not sf or not sf.waiting then return end
+        if (os.clock() - (sf.startedAt or 0)) > 8.0 then
+            sf.waiting = false
             return
         end
-    end
-
-    -- 2. Тревога / запрос подкрепления (CODE 0 / срочно нужна помощь)
-    if low:find("code 0", 1, true) or low:find(PAT.code0, 1, true) or low:find(PAT.help, 1, true) then
-        notify("ТРЕВОГА В РАЦИИ!", u8(cleanCP):sub(1, 90), "alert", 6.5)
-    end
+        if SMART.parseStatsDialog then
+            local okFill = SMART.parseStatsDialog(title or "", text or "")
+            if okFill then
+                sf.waiting = false
+            end
+        end
+    end)
 end
 
 -- =====================================================================
 -- ИНИЦИАЛИЗАЦИЯ MIMGUI
 -- =====================================================================
 imgui.OnInitialize(function()
-    imgui.GetIO().IniFilename = nil
+    pcall(function() imgui.GetIO().IniFilename = nil end)
 
-    local fontPath = getFolderPath(0x14) .. "\\trebucbd.ttf"
-    if not doesFileExist(fontPath) then fontPath = ROOT .. "\\lib\\Trebucbd.ttf" end
-    local fonts = imgui.GetIO().Fonts
-    local cyrRanges = fonts:GetGlyphRangesCyrillic()
+    pcall(function()
+        local fDir = getFolderPath and getFolderPath(0x14) or ""
+        local fontPath = (#fDir > 0) and (fDir .. "\\trebucbd.ttf") or (ROOT .. "\\lib\\Trebucbd.ttf")
+        if not doesFileExist(fontPath) then fontPath = ROOT .. "\\lib\\Trebucbd.ttf" end
+        local fonts = imgui.GetIO().Fonts
+        local cyrRanges = fonts:GetGlyphRangesCyrillic()
 
-    if fa then
-        local cfg = imgui.ImFontConfig()
-        cfg.MergeMode = true
-        cfg.PixelSnapH = true
-        cfg.GlyphMinAdvanceX = 14.0
-        local iconRanges = imgui.new.ImWchar[3](0xe005, 0xf8ff, 0)
-        fonts:AddFontFromMemoryCompressedBase85TTF(fa.get_font_data_base85("solid"), 13.5, cfg, iconRanges)
+        if fa and fa.get_font_data_base85 then
+            local cfg = imgui.ImFontConfig()
+            cfg.MergeMode = true
+            cfg.PixelSnapH = true
+            cfg.GlyphMinAdvanceX = 14.0
+            local iconRanges = imgui.new.ImWchar[3](0xe005, 0xf8ff, 0)
+            fonts:AddFontFromMemoryCompressedBase85TTF(fa.get_font_data_base85("solid"), 13.5, cfg, iconRanges)
 
-        if doesFileExist(fontPath) then
+            if doesFileExist(fontPath) then
+                fontBig = fonts:AddFontFromFileTTF(fontPath, 18.0, nil, cyrRanges)
+                local cfg2 = imgui.ImFontConfig()
+                cfg2.MergeMode = true
+                cfg2.PixelSnapH = true
+                cfg2.GlyphMinAdvanceX = 16.0
+                fonts:AddFontFromMemoryCompressedBase85TTF(fa.get_font_data_base85("solid"), 16.5, cfg2, iconRanges)
+            end
+        elseif doesFileExist(fontPath) then
             fontBig = fonts:AddFontFromFileTTF(fontPath, 18.0, nil, cyrRanges)
-            local cfg2 = imgui.ImFontConfig()
-            cfg2.MergeMode = true
-            cfg2.PixelSnapH = true
-            cfg2.GlyphMinAdvanceX = 16.0
-            fonts:AddFontFromMemoryCompressedBase85TTF(fa.get_font_data_base85("solid"), 16.5, cfg2, iconRanges)
         end
-    elseif doesFileExist(fontPath) then
-        fontBig = fonts:AddFontFromFileTTF(fontPath, 18.0, nil, cyrRanges)
-    end
+    end)
 
-    local st = imgui.GetStyle()
-    st.WindowRounding = 12
-    st.ChildRounding = 9
-    st.FrameRounding = 7
-    st.GrabRounding = 6
-    st.ScrollbarRounding = 6
-    st.ScrollbarSize = 10
-    st.ItemSpacing = imgui.ImVec2(8, 7)
-    st.WindowBorderSize = 1
-    st.ChildBorderSize = 1
+    pcall(function()
+        local st = imgui.GetStyle()
+        st.WindowRounding = 12
+        st.ChildRounding = 9
+        st.FrameRounding = 7
+        st.GrabRounding = 6
+        st.ScrollbarRounding = 6
+        st.ScrollbarSize = 10
+        st.ItemSpacing = imgui.ImVec2(8, 7)
+        st.WindowBorderSize = 1
+        st.ChildBorderSize = 1
 
-    st.Colors[imgui.Col.Text]           = C_TEXT
-    st.Colors[imgui.Col.TextDisabled]   = C_DIM
-    st.Colors[imgui.Col.WindowBg]       = C_BG_MAIN
-    st.Colors[imgui.Col.ChildBg]        = C_BG_CARD
-    st.Colors[imgui.Col.PopupBg]        = imgui.ImVec4(0.085, 0.095, 0.115, 0.98)
-    st.Colors[imgui.Col.FrameBg]        = imgui.ImVec4(0.125, 0.140, 0.172, 1.0)
-    st.Colors[imgui.Col.FrameBgHovered] = imgui.ImVec4(0.165, 0.185, 0.228, 1.0)
-    st.Colors[imgui.Col.FrameBgActive]  = imgui.ImVec4(0.200, 0.235, 0.300, 1.0)
-    st.Colors[imgui.Col.Separator]      = imgui.ImVec4(0.22, 0.30, 0.46, 0.45)
-    st.Colors[imgui.Col.ScrollbarBg]    = imgui.ImVec4(0.06, 0.08, 0.12, 0.60)
+        st.Colors[imgui.Col.Text]           = C_TEXT
+        st.Colors[imgui.Col.TextDisabled]   = C_DIM
+        st.Colors[imgui.Col.WindowBg]       = C_BG_MAIN
+        st.Colors[imgui.Col.ChildBg]        = C_BG_CARD
+        st.Colors[imgui.Col.PopupBg]        = imgui.ImVec4(0.085, 0.095, 0.115, 0.98)
+        st.Colors[imgui.Col.FrameBg]        = imgui.ImVec4(0.125, 0.140, 0.172, 1.0)
+        st.Colors[imgui.Col.FrameBgHovered] = imgui.ImVec4(0.165, 0.185, 0.228, 1.0)
+        st.Colors[imgui.Col.FrameBgActive]  = imgui.ImVec4(0.200, 0.235, 0.300, 1.0)
+        st.Colors[imgui.Col.Separator]      = imgui.ImVec4(0.22, 0.30, 0.46, 0.45)
+        st.Colors[imgui.Col.ScrollbarBg]    = imgui.ImVec4(0.06, 0.08, 0.12, 0.60)
+    end)
     SMART.imguiReady = true
-    applyTheme()
+    pcall(applyTheme)
 end)
 
 -- =====================================================================
@@ -2739,12 +3013,13 @@ local function decodeGifToBmpBuffers(path, maxFrames, maxDim)
     local data = f:read("*a")
     f:close()
     if not data or #data < 14 then return nil, "Файл слишком короткий" end
+    if #data > 8 * 1024 * 1024 then return nil, "GIF слишком большой (>8 МБ)" end
     local sig = data:sub(1, 6)
     if sig ~= "GIF87a" and sig ~= "GIF89a" then return nil, "Неверный заголовок GIF" end
 
     local sw = u16le(data, 7)
     local sh = u16le(data, 9)
-    if sw <= 0 or sh <= 0 or sw > 4096 or sh > 4096 then return nil, "Некорректный размер GIF" end
+    if sw <= 0 or sh <= 0 or sw > 2048 or sh > 2048 or (sw * sh) > 4000000 then return nil, "Некорректный размер GIF" end
     local packed = data:byte(11) or 0
     local bgIdx  = data:byte(12) or 0
     local pos = 14
@@ -2994,6 +3269,7 @@ local function decodeGifToBmpBuffers(path, maxFrames, maxDim)
 end
 
 local function ensureCustomBgLoaded()
+    if not SMART.imguiReady or not menuOpen[0] or (settings.bgAnimMode or 0) ~= 6 then return end
     local fname = settings.bgCustomFile or ""
     if fname == "" then
         if customBg.loadedName then releaseCustomBg(); customBg.loadedName = nil end
@@ -4887,6 +5163,1707 @@ do
 end
 
 -- =====================================================================
+-- v5.0 МОДУЛИ (ВНУТРИ SMART — 0 НОВЫХ TOP-LEVEL LOCAL)
+-- 1) Пошаговая пауза  2) Умный штурман /r,/d  3) Обмен конфигами LH5:
+-- 4) Сборщик отчётов + скрины F9  5) Лидер-панель + Собеседование + /stats
+-- =====================================================================
+do
+    -- ---------- 1. УПРАВЛЕНИЕ ПОШАГОВОЙ ПАУЗОЙ ----------
+    function SMART.resumeStepPause()
+        local sp = SMART.stepPause
+        if sp and sp.active then
+            sp.resume = true
+            return true
+        end
+        return false
+    end
+
+    function SMART.cancelStepPause()
+        local sp = SMART.stepPause
+        cancelFlag = true
+        if sp then
+            sp.active = false
+            sp.resume = false
+        end
+    end
+
+    -- ---------- 2. УМНЫЙ ШТУРМАН (/r И /d ЗАПРОСЫ ПОДКРЕПЛЕНИЯ) ----------
+    local NAV_KEYS = {}
+    for _, w in ipairs({
+        "code 3", "код 3", "подкреп", "подмог", "погоня",
+        "10-20", "10-70", "помощь", "экстрен"
+    }) do
+        NAV_KEYS[#NAV_KEYS + 1] = lowerCP(u8:decode(w))
+    end
+    local NAV_CHANS = {}
+    for _, w in ipairs({
+        "[r]", "[d]", "раци", "департамент",
+        "[лспд]", "[сфпд]", "[лвпд]", "[ркшд]", "[сват]", "[фбр]", "[мю]",
+        "[lspd]", "[sfpd]", "[lvpd]", "[rcsd]", "[swat]", "[fbi]"
+    }) do
+        NAV_CHANS[#NAV_CHANS + 1] = lowerCP(u8:decode(w))
+    end
+
+    function SMART.checkNavBackup(cleanCP, lowCP)
+        if settings.navAlert == false then return false end
+        if type(cleanCP) ~= "string" or type(lowCP) ~= "string" then return false end
+
+        local isChannel = false
+        local chanLabel = "/r"
+        for i, ck in ipairs(NAV_CHANS) do
+            if lowCP:find(ck, 1, true) then
+                isChannel = true
+                if i == 2 or i == 4 then chanLabel = "/d" end
+                break
+            end
+        end
+        if not isChannel then return false end
+
+        local matched = false
+        for _, kw in ipairs(NAV_KEYS) do
+            if lowCP:find(kw, 1, true) then matched = true; break end
+        end
+        if not matched and (lowCP:find("/bk", 1, true) or lowCP:find("%f[%a]bk%f[%A]")) then
+            matched = true
+        end
+        if not matched then return false end
+
+        local nick, pidStr = cleanCP:match("([%a%d_]+)%[(%d+)%]")
+        if not nick then nick, pidStr = cleanCP:match("([%a%d_]+)%s*%((%d+)%)") end
+        local pid = tonumber(pidStr) or tonumber(cleanCP:match("[Ii][Dd]%s*:?%s*(%d+)")) or -1
+        if pid >= 0 and pid == myId() then return false end
+
+        local nv = SMART.nav
+        nv.active = true
+        nv.nick = nick or (pid >= 0 and playerName(pid) or "Офицер")
+        nv.id = pid
+        nv.channel = chanLabel
+        nv.text = u8(cleanCP):gsub("%s+", " "):sub(1, 140)
+        nv.t = os.clock()
+        nv.dur = 25.0
+        return true
+    end
+
+    function SMART.acceptNavBackup()
+        local nv = SMART.nav
+        if not nv or not nv.active then return false end
+        local pid = nv.id
+        nv.active = false
+        runText("/r 10-4, выезжаю на подмогу!", {})
+        if pid and pid >= 0 then
+            local af = SMART.autoFind
+            if not (af.active and af.id == pid) then
+                SMART.toggleAutoFind(pid)
+            end
+        end
+        return true
+    end
+
+    -- ---------- 3. BASE64 + ОБМЕН КОНФИГАМИ (LH5:... И .JSON) ----------
+    local B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local B64_DEC = {}
+    for i = 1, 64 do B64_DEC[B64_ALPHA:byte(i)] = i - 1 end
+
+    function SMART.b64enc(data)
+        data = tostring(data or "")
+        local out, o = {}, 0
+        local len = #data
+        local i = 1
+        while i <= len do
+            local a = data:byte(i) or 0
+            local b = data:byte(i + 1)
+            local c = data:byte(i + 2)
+            local n = a * 65536 + (b or 0) * 256 + (c or 0)
+            local c1 = math.floor(n / 262144) % 64 + 1
+            local c2 = math.floor(n / 4096) % 64 + 1
+            local c3 = math.floor(n / 64) % 64 + 1
+            local c4 = (n % 64) + 1
+            o = o + 1; out[o] = B64_ALPHA:sub(c1, c1)
+            o = o + 1; out[o] = B64_ALPHA:sub(c2, c2)
+            o = o + 1; out[o] = b and B64_ALPHA:sub(c3, c3) or "="
+            o = o + 1; out[o] = c and B64_ALPHA:sub(c4, c4) or "="
+            i = i + 3
+        end
+        return table.concat(out)
+    end
+
+    function SMART.b64dec(str)
+        str = tostring(str or ""):gsub("%s+", "")
+        if #str == 0 or (#str % 4) ~= 0 then return nil end
+        local out, o = {}, 0
+        local i, len = 1, #str
+        while i <= len do
+            local b1, b2, b3, b4 = str:byte(i, i + 3)
+            local v1, v2 = B64_DEC[b1], B64_DEC[b2]
+            if not v1 or not v2 then return nil end
+            local pad3 = (b3 == 61)
+            local pad4 = (b4 == 61)
+            local v3 = pad3 and 0 or B64_DEC[b3]
+            local v4 = pad4 and 0 or B64_DEC[b4]
+            if not v3 or not v4 then return nil end
+            local n = v1 * 262144 + v2 * 4096 + v3 * 64 + v4
+            o = o + 1; out[o] = string.char(math.floor(n / 65536) % 256)
+            if not pad3 then o = o + 1; out[o] = string.char(math.floor(n / 256) % 256) end
+            if not pad4 then o = o + 1; out[o] = string.char(n % 256) end
+            i = i + 4
+        end
+        return table.concat(out)
+    end
+
+    local GFX_KEYS = {
+        "theme", "accentR", "accentG", "accentB", "bgR", "bgG", "bgB",
+        "uiAlpha", "hudAlpha", "uiRounding", "uiScale", "uiBorder", "actionCols",
+        "gradMode", "grad1R", "grad1G", "grad1B", "grad2R", "grad2G", "grad2B", "gradSpeed",
+        "bgAnimMode", "bgAnimAlpha", "bgAnimSpeed", "bgCustomFile",
+        "menuIcons", "fastNumbers",
+        "pieScale", "pieBigFont", "pieAlpha", "pieGap", "pieCenterR", "pieUseTheme",
+        "pieBgR", "pieBgG", "pieBgB", "pieHovR", "pieHovG", "pieHovB", "pieTxtR", "pieTxtG", "pieTxtB"
+    }
+
+    function SMART.exportConfigTable(opts)
+        opts = opts or {}
+        local cs = SMART.cfgShare
+        local useAct = opts.actions;   if useAct == nil then useAct = cs.cbActions[0] end
+        local usePie = opts.pie;       if usePie == nil then usePie = cs.cbPie[0] end
+        local useDep = opts.dep;       if useDep == nil then useDep = cs.cbDep[0] end
+        local useInt = opts.interview; if useInt == nil then useInt = cs.cbInterview[0] end
+        local useGfx = opts.gfx;       if useGfx == nil then useGfx = cs.cbGfx[0] end
+
+        local payload = { v = 5 }
+        if useAct then payload.actions = actions end
+        if usePie then payload.pie = SMART.pieConfig end
+        if useDep then
+            payload.dep = {
+                depMyTag = settings.depMyTag, depDstTag = settings.depDstTag,
+                depClosed = settings.depClosed, depAutoTag = settings.depAutoTag,
+                depSafe = settings.depSafe, radio = radio
+            }
+        end
+        if useInt then payload.interview = SMART.leader.cfg end
+        if useGfx then
+            local g = {}
+            for _, k in ipairs(GFX_KEYS) do g[k] = settings[k] end
+            payload.gfx = g
+        end
+        return payload
+    end
+
+    function SMART.exportConfigCode(opts)
+        local payload = SMART.exportConfigTable(opts)
+        local ok, js = pcall(cjson.encode, payload)
+        if not ok or not js then return nil, "Ошибка кодирования JSON" end
+        return "LH5:" .. SMART.b64enc(js)
+    end
+
+    function SMART.applyImportedConfig(data)
+        if type(data) ~= "table" then return false, "Некорректный формат конфига" end
+        if data.v ~= nil and tonumber(data.v) ~= 5 then
+            return false, "Неподдерживаемая версия конфига: v" .. tostring(data.v)
+        end
+        local applied = {}
+        if type(data.actions) == "table" and #data.actions > 0 then
+            local valid = {}
+            for _, a in ipairs(data.actions) do
+                if type(a) == "table" and type(a.cmd) == "string" and #a.cmd > 0 then
+                    valid[#valid + 1] = {
+                        cmd = a.cmd, desc = tostring(a.desc or a.cmd), args = tostring(a.args or ""),
+                        fast = a.fast == true, cat = tostring(a.cat or DEFAULT_CAT_BY_CMD[a.cmd] or "custom"),
+                        icon = a.icon or SMART.DEFAULT_ICON_BY_CMD[a.cmd],
+                        text = tostring(a.text or ""), hotkey = type(a.hotkey) == "table" and a.hotkey or nil
+                    }
+                end
+            end
+            if #valid > 0 then
+                actions = valid
+                registerCommands()
+                applied[#applied + 1] = "Бинды (" .. #valid .. ")"
+            end
+        end
+        if type(data.pie) == "table" and #data.pie > 0 then
+            SMART.pieConfig = data.pie
+            SMART.pieSelGrp = 1
+            applied[#applied + 1] = "Pie-меню"
+        end
+        if type(data.dep) == "table" then
+            if type(data.dep.depMyTag) == "string" then settings.depMyTag = data.dep.depMyTag end
+            if type(data.dep.depDstTag) == "string" then settings.depDstTag = data.dep.depDstTag end
+            if type(data.dep.depClosed) == "boolean" then settings.depClosed = data.dep.depClosed end
+            if type(data.dep.depAutoTag) == "boolean" then settings.depAutoTag = data.dep.depAutoTag end
+            if type(data.dep.depSafe) == "boolean" then settings.depSafe = data.dep.depSafe end
+            if type(data.dep.radio) == "table" and #data.dep.radio > 0 then radio = data.dep.radio end
+            applied[#applied + 1] = "Теги /d"
+        end
+        if type(data.interview) == "table" then
+            if type(data.interview.main) == "table" and #data.interview.main > 0 then SMART.leader.cfg.main = data.interview.main end
+            if type(data.interview.extra) == "table" and #data.interview.extra > 0 then SMART.leader.cfg.extra = data.interview.extra end
+            if type(data.interview.refusals) == "table" and #data.interview.refusals > 0 then SMART.leader.cfg.refusals = data.interview.refusals end
+            applied[#applied + 1] = "Собеседование"
+        end
+        if type(data.gfx) == "table" then
+            for _, k in ipairs(GFX_KEYS) do
+                local v = data.gfx[k]
+                if v ~= nil and settings[k] ~= nil and type(v) == type(settings[k]) then
+                    settings[k] = v
+                end
+            end
+            applied[#applied + 1] = "Графика"
+        end
+        if #applied == 0 then
+            return false, "В конфиге нет подходящих разделов"
+        end
+        syncUi()
+        applyTheme()
+        save()
+        return true, "Импортировано: " .. table.concat(applied, ", ")
+    end
+
+    function SMART.importConfigCode(raw)
+        local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if #s == 0 then return false, "Вставь код LH5:... перед импортом" end
+        local jsonStr = nil
+        if s:sub(1, 4) == "LH5:" then
+            jsonStr = SMART.b64dec(s:sub(5))
+            if not jsonStr then return false, "Повреждённый Base64 код LH5:" end
+        elseif s:sub(1, 1) == "{" then
+            jsonStr = s
+        else
+            return false, "Код должен начинаться с LH5:"
+        end
+        local ok, data = pcall(cjson.decode, jsonStr)
+        if not ok or type(data) ~= "table" then return false, "Ошибка разбора JSON в коде" end
+        return SMART.applyImportedConfig(data)
+    end
+
+    function SMART.exportConfigFile(opts)
+        local path = ROOT .. "\\config\\LukesHelper_export.json"
+        local payload = SMART.exportConfigTable(opts)
+        local okJ, js = pcall(cjson.encode, payload)
+        if not okJ or not js then return false, "Ошибка JSON" end
+        local okW = pcall(function()
+            local dir = ROOT .. "\\config"
+            if not doesDirectoryExist(dir) then createDirectory(dir) end
+            local f = io.open(path, "w")
+            if not f then error("open failed") end
+            f:write(js)
+            f:close()
+        end)
+        if not okW then return false, "Не удалось записать " .. path end
+        return true, path
+    end
+
+    function SMART.importConfigFile()
+        local path = ROOT .. "\\config\\LukesHelper_export.json"
+        local okR, content = pcall(function()
+            local f = io.open(path, "r")
+            if not f then return nil end
+            local c = f:read("*a"); f:close(); return c
+        end)
+        if not okR or not content or #content == 0 then
+            return false, "Файл config\\LukesHelper_export.json не найден"
+        end
+        local okJ, data = pcall(cjson.decode, content)
+        if not okJ or type(data) ~= "table" then return false, "Файл повреждён (неверный JSON)" end
+        return SMART.applyImportedConfig(data)
+    end
+
+    function SMART.drawConfigShare()
+        local cs = SMART.cfgShare
+        local half = (imgui.GetContentRegionAvail().x - 8) / 2
+
+        imgui.BeginChild("##cfgexp", imgui.ImVec2(half, 0), true)
+        imgui.TextColored(C_ACCENT_LT, ic("SHARE_NODES") .. "Экспорт настроек (ПК <-> Android)")
+        imgui.Separator()
+        imgui.TextColored(C_DIM, "Выбери разделы для передачи другу или переноса:")
+        imgui.Checkbox("Бинды и Редактор (actions)##cs_act", cs.cbActions)
+        imgui.Checkbox("Фаст и Pie меню##cs_pie", cs.cbPie)
+        imgui.Checkbox("Теги /d и шаблоны рации##cs_dep", cs.cbDep)
+        imgui.Checkbox("Собеседование (вопросы и отказы)##cs_int", cs.cbInterview)
+        imgui.Checkbox("Графика и оформление##cs_gfx", cs.cbGfx)
+        imgui.Separator()
+        if imgui.Button(ic("COPY") .. "Копировать код (LH5:...)##cs_copy", imgui.ImVec2(-1, 30)) then
+            local code, err = SMART.exportConfigCode()
+            if code then
+                pcall(setClipboardText, code)
+                setString(cs.codeBuf, code)
+                cs.statusOk = true
+                cs.statusMsg = "Код LH5:... (" .. #code .. " симв.) скопирован в буфер!"
+                notify("Конфиг скопирован", "Отправь код LH5:... другу в Discord / Telegram", "ok", 4.0)
+            else
+                cs.statusOk = false; cs.statusMsg = tostring(err)
+            end
+        end
+        if imgui.Button(ic("FLOPPY_DISK") .. "Экспорт в файл (.json)##cs_fexp", imgui.ImVec2(-1, 28)) then
+            local ok, info = SMART.exportConfigFile()
+            cs.statusOk = ok
+            cs.statusMsg = ok and ("Сохранено: config\\LukesHelper_export.json") or tostring(info)
+            notify(ok and "Экспорт в файл" or "Ошибка экспорта", cs.statusMsg, ok and "ok" or "alert", 4.0)
+        end
+        imgui.Dummy(imgui.ImVec2(0, 4))
+        imgui.TextColored(C_DIM, "Формат LH5:... полностью совместим между ПК и Android версиями Luke's Helper v5.0 — без серверов.")
+        imgui.EndChild()
+
+        imgui.SameLine()
+        imgui.BeginChild("##cfgimp", imgui.ImVec2(0, 0), true)
+        imgui.TextColored(C_ACCENT_LT, ic("DOWNLOAD") .. "Импорт конфига")
+        imgui.Separator()
+        imgui.TextColored(C_DIM, "Вставь код LH5:... ниже или нажми «Вставить из буфера»:")
+        imgui.PushItemWidth(-1)
+        imgui.InputTextMultiline("##cs_in", cs.codeBuf, ffi.sizeof(cs.codeBuf), imgui.ImVec2(-1, 120))
+        imgui.PopItemWidth()
+
+        local bw = (imgui.GetContentRegionAvail().x - 8) / 2
+        if imgui.Button(ic("CLIPBOARD") .. "Вставить из буфера##cs_paste", imgui.ImVec2(bw, 28)) then
+            local okC, clip = pcall(getClipboardText)
+            if okC and type(clip) == "string" and #clip > 0 then
+                setString(cs.codeBuf, clip)
+                cs.statusOk = true; cs.statusMsg = "Вставлено из буфера (" .. #clip .. " симв.)"
+            else
+                cs.statusOk = false; cs.statusMsg = "Буфер обмена пуст"
+            end
+        end
+        imgui.SameLine()
+        imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.50, 0.34, 0.94))
+        if imgui.Button(ic("CHECK") .. "Импорт из кода##cs_doimp", imgui.ImVec2(bw, 28)) then
+            local ok, msg = SMART.importConfigCode(ffi.string(cs.codeBuf))
+            cs.statusOk = ok; cs.statusMsg = tostring(msg)
+            notify(ok and "Конфиг применён!" or "Ошибка импорта", cs.statusMsg, ok and "ok" or "alert", 4.5)
+        end
+        imgui.PopStyleColor(1)
+
+        if imgui.Button(ic("FILE_LINES") .. "Импорт из файла (LukesHelper_export.json)##cs_fimp", imgui.ImVec2(-1, 28)) then
+            local ok, msg = SMART.importConfigFile()
+            cs.statusOk = ok; cs.statusMsg = tostring(msg)
+            notify(ok and "Файл импортирован!" or "Ошибка файла", cs.statusMsg, ok and "ok" or "alert", 4.5)
+        end
+        if #cs.statusMsg > 0 then
+            imgui.Separator()
+            imgui.TextColored(cs.statusOk and C_OK or C_BAD, cs.statusMsg)
+        end
+        imgui.EndChild()
+    end
+
+    -- ---------- 4. СБОРЩИК ОТЧЁТОВ НА ФОРУМ + СКРИНЫ F9 + ARIZONA BB-CODE ----------
+    SMART.REPORT_CATS = { "Арест", "Штраф", "Розыск", "10-55", "Доклад", "Собеседование", "Другое" }
+    SMART.REPORT_TEMPLATES = {
+        "Классический МЮ (Kingman/Mesa/Tucson)",
+        "Минималистичный BB-код",
+        "Подробный с [SPOILER]",
+        "Свой шаблон"
+    }
+
+    function SMART.addReportEvent(cat, desc, nick, url, file)
+        local rp = SMART.report
+        if not rp then return end
+        rp.items[#rp.items + 1] = {
+            cat = cat or "Другое",
+            desc = tostring(desc or ""),
+            nick = nick and tostring(nick) or "",
+            time = os.date("%H:%M:%S"),
+            date = os.date("%d.%m.%Y"),
+            url = url and tostring(url) or "",
+            file = file and tostring(file) or "",
+            uploading = false
+        }
+        if #rp.items > 80 then table.remove(rp.items, 1) end
+    end
+
+    local function fmtReportItemLine(it)
+        local who = (it.nick and #it.nick > 0) and (" (" .. it.nick .. ")") or ""
+        local base = string.format("[%s] %s%s", it.time or "", it.desc or it.cat, who)
+        if it.url and #it.url > 0 then
+            return base .. " — [URL=" .. it.url .. "]Доказательства[/URL]"
+        elseif it.file and #it.file > 0 then
+            return base .. " — [скрины: " .. it.file:match("([^\\]+)$") .. "]"
+        end
+        return base
+    end
+
+    function SMART.buildReportBB(tplIdx)
+        local rp = SMART.report
+        local idx = tplIdx or rp.tplIdx or settings.reportTpl or 1
+        local nameDisplay = (settings.ruName ~= "" and settings.ruName) or settings.callsign
+        local rankStr = settings.rank or "Сотрудник"
+        local tagStr = settings.tag or "ЛСПД"
+        local unitStr = patrolUnitTag()
+        local dateStr = os.date("%d.%m.%Y")
+        local timeStr = os.date("%H:%M")
+
+        -- Группируем записи по категориям
+        local byCat = {}
+        for _, c in ipairs(SMART.REPORT_CATS) do byCat[c] = {} end
+        for _, it in ipairs(rp.items) do
+            local c = byCat[it.cat] and it.cat or "Другое"
+            byCat[c][#byCat[c] + 1] = it
+        end
+
+        if idx == 1 then
+            local lines = {
+                "[CENTER][B][SIZE=5]РАПОРТ О ПРОДЕЛАННОЙ РАБОТЕ[/SIZE][/B]",
+                "[B]Организация:[/B] " .. tagStr .. " | [B]Юнит:[/B] " .. unitStr .. "[/CENTER]",
+                "",
+                "[B]Имя Фамилия:[/B] " .. nameDisplay,
+                "[B]Звание / Должность:[/B] " .. rankStr,
+                "[B]Дата подачи:[/B] " .. dateStr .. " (" .. timeStr .. ")",
+                string.format("[B]Итого за смену (%s):[/B] Арестов: %d | Штрафов: %d | Розысков: %d", formatTime(patrol.elapsed), patrol.arrests, patrol.tickets, patrol.wanteds),
+                "",
+                "[B]Проделанная работа:[/B]",
+            }
+            local any = false
+            for _, c in ipairs(SMART.REPORT_CATS) do
+                if #byCat[c] > 0 then
+                    any = true
+                    lines[#lines + 1] = "[B]" .. c .. " (" .. #byCat[c] .. "):[/B]"
+                    lines[#lines + 1] = "[LIST]"
+                    for _, it in ipairs(byCat[c]) do
+                        lines[#lines + 1] = "[*]" .. fmtReportItemLine(it)
+                    end
+                    lines[#lines + 1] = "[/LIST]"
+                end
+            end
+            if not any then lines[#lines + 1] = "[I]Записей пока нет — они добавляются автоматически или кнопкой «Скрин».[/I]" end
+            lines[#lines + 1] = ""
+            lines[#lines + 1] = "[RIGHT][B]Подпись:[/B] " .. nameDisplay .. " | " .. dateStr .. "[/RIGHT]"
+            return table.concat(lines, "\n")
+        elseif idx == 2 then
+            local lines = {
+                string.format("[B]%s — %s (%s)[/B] | %s", nameDisplay, rankStr, tagStr, dateStr),
+                string.format("Патруль: %s | Аресты: %d | Штрафы: %d | Розыски: %d", formatTime(patrol.elapsed), patrol.arrests, patrol.tickets, patrol.wanteds),
+                ""
+            }
+            for i, it in ipairs(rp.items) do
+                lines[#lines + 1] = string.format("%d. [%s] %s", i, it.cat, fmtReportItemLine(it))
+            end
+            return table.concat(lines, "\n")
+        elseif idx == 3 then
+            local lines = {
+                "[CENTER][B][SIZE=4]ОТЧЁТ СОТРУДНИКА " .. tagStr .. "[/SIZE][/B][/CENTER]",
+                "[B]Сотрудник:[/B] " .. nameDisplay .. " (" .. rankStr .. ")",
+                "[B]Юнит:[/B] " .. unitStr .. " | [B]Дата:[/B] " .. dateStr,
+                ""
+            }
+            for _, c in ipairs(SMART.REPORT_CATS) do
+                if #byCat[c] > 0 then
+                    lines[#lines + 1] = "[SPOILER=\"" .. c .. " (" .. #byCat[c] .. ")\"]"
+                    for _, it in ipairs(byCat[c]) do
+                        lines[#lines + 1] = "• " .. fmtReportItemLine(it)
+                        if it.url and #it.url > 0 and (it.url:lower():match("%.png$") or it.url:lower():match("%.jpg$") or it.url:lower():match("%.jpeg$")) then
+                            lines[#lines + 1] = "[IMG]" .. it.url .. "[/IMG]"
+                        end
+                    end
+                    lines[#lines + 1] = "[/SPOILER]"
+                end
+            end
+            return table.concat(lines, "\n")
+        else
+            local rawTpl = ffi.string(rp.customTplBuf)
+            if #rawTpl == 0 then rawTpl = "[B]{name}[/B] ({rank}, {tag}) — {date}\n{items}" end
+            local itemLines, screenLines = {}, {}
+            for i, it in ipairs(rp.items) do
+                itemLines[#itemLines + 1] = string.format("%d. [%s] %s", i, it.cat, fmtReportItemLine(it))
+                if it.url and #it.url > 0 then
+                    screenLines[#screenLines + 1] = "[URL=" .. it.url .. "]" .. it.cat .. " (" .. it.time .. ")[/URL]"
+                end
+            end
+            local vars = {
+                name = nameDisplay, rank = rankStr, tag = tagStr, unit = unitStr,
+                date = dateStr, time = timeStr, patrol_time = formatTime(patrol.elapsed),
+                arrests = tostring(patrol.arrests), tickets = tostring(patrol.tickets), wanteds = tostring(patrol.wanteds),
+                items = table.concat(itemLines, "\n"), screens = table.concat(screenLines, "\n")
+            }
+            return (rawTpl:gsub("{([%w_]+)}", function(k) return vars[k] or ("{" .. k .. "}") end))
+        end
+    end
+
+    local function ensureScreensDir()
+        local p1 = ROOT .. "\\PoliceHelper"
+        local p2 = p1 .. "\\screenshots"
+        pcall(function()
+            if not doesDirectoryExist(p1) then createDirectory(p1) end
+            if not doesDirectoryExist(p2) then createDirectory(p2) end
+        end)
+        return p2
+    end
+
+    function SMART.uploadReportScreen(idx)
+        local rp = SMART.report
+        local it = rp.items[idx]
+        if not it or not it.file or #it.file == 0 or not doesFileExist(it.file) then
+            notify("Загрузка скрина", "Локальный файл скриншота не найден", "warn", 3.5)
+            return false
+        end
+        if it.uploading then return false end
+        it.uploading = true
+        local outTmp = ensureScreensDir() .. "\\_up_" .. tostring(os.time()) .. "_" .. tostring(idx) .. ".txt"
+        pcall(os.remove, outTmp)
+
+        local host = settings.screenUploadHost or "catbox"
+        local safeFile = it.file:gsub("'", "''")
+        local safeOut = outTmp:gsub("'", "''")
+        local psCmd
+        if host == "imgbb" and settings.imgbbApiKey and #settings.imgbbApiKey > 0 then
+            local key = settings.imgbbApiKey:gsub("'", "")
+            psCmd = string.format(
+                'start "" /b powershell -NoProfile -WindowStyle Hidden -Command "$r = curl.exe -s -F \'image=@%s\' \'https://api.imgbb.com/1/upload?key=%s\'; if($r -match \'\\"url\\":\\"([^\\"]+)\'){ ($matches[1] -replace \'\\\\/\',\'/\') | Out-File -Encoding ascii \'%s\' } else { \'ERR\' | Out-File -Encoding ascii \'%s\' }"',
+                safeFile, key, safeOut, safeOut
+            )
+        else
+            psCmd = string.format(
+                'start "" /b powershell -NoProfile -WindowStyle Hidden -Command "$r = curl.exe -s -F \'reqtype=fileupload\' -F \'fileToUpload=@%s\' https://catbox.moe/user/api.php; if($r -like \'http*\'){ $r.Trim() | Out-File -Encoding ascii \'%s\' } else { \'ERR\' | Out-File -Encoding ascii \'%s\' }"',
+                safeFile, safeOut, safeOut
+            )
+        end
+        local okExec = pcall(os.execute, psCmd)
+        if not okExec then
+            it.uploading = false
+            notify("Ошибка загрузки", "Не удалось запустить фоновую загрузку", "alert", 3.5)
+            return false
+        end
+        rp.pendingUploads[#rp.pendingUploads + 1] = { item = it, outFile = outTmp, startedAt = os.clock() }
+        notify("Загрузка (Эксп.)", "Отправляю скриншот на " .. (host == "imgbb" and "ImgBB" or "Catbox") .. "...", "info", 3.0)
+        return true
+    end
+
+    function SMART.pollUploads(now)
+        local rp = SMART.report
+        if not rp or #rp.pendingUploads == 0 then return end
+        for i = #rp.pendingUploads, 1, -1 do
+            local job = rp.pendingUploads[i]
+            if doesFileExist(job.outFile) then
+                local res = ""
+                pcall(function()
+                    local f = io.open(job.outFile, "r")
+                    if f then res = (f:read("*a") or ""):gsub("%s+", ""); f:close() end
+                    os.remove(job.outFile)
+                end)
+                job.item.uploading = false
+                if res:match("^https?://") then
+                    job.item.url = res
+                    notify("Скрин загружен!", "Ссылка добавлена в отчёт: " .. res, "ok", 4.5)
+                else
+                    notify("Ошибка загрузки", "Хостинг не вернул ссылку — вставь URL вручную", "warn", 4.0)
+                end
+                table.remove(rp.pendingUploads, i)
+            elseif (now - job.startedAt) > 25.0 then
+                job.item.uploading = false
+                pcall(os.remove, job.outFile)
+                table.remove(rp.pendingUploads, i)
+                notify("Таймаут загрузки", "Загрузка скрина заняла >25с — вставь URL вручную", "warn", 3.5)
+            end
+        end
+    end
+
+    function SMART.captureReportScreen(catName)
+        local rp = SMART.report
+        local cat = catName or SMART.REPORT_CATS[rp.selCat] or "Другое"
+        local dir = ensureScreensDir()
+        local fname = string.format("screen_%s_%03d.png", os.date("%Y%m%d_%H%M%S"), math.floor((os.clock() % 1) * 1000))
+        local fullPath = dir .. "\\" .. fname
+
+        lua_thread.create(function()
+            if settings.screenSendTime and not busy and not sampIsChatInputActive() and not sampIsDialogActive() then
+                pcall(sampSendChat, "/time")
+                wait(380)
+            end
+            local safeOut = fullPath:gsub("'", "''")
+            local psCap = string.format(
+                'start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save(\'%s\',[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()"',
+                safeOut
+            )
+            pcall(os.execute, psCap)
+            local st = getTargetStatus()
+            local nick = st.canAct and st.nick or ""
+            SMART.addReportEvent(cat, "Скриншот (" .. cat .. ") — " .. currentZone(), nick, "", fullPath)
+            local newIdx = #rp.items
+            notify("Скриншот для отчёта", "Категория: " .. cat .. " (сохраняется в PoliceHelper\\screenshots)", "ok", 3.5)
+            if settings.screenAutoUpload then
+                wait(1400)
+                if doesFileExist(fullPath) then
+                    SMART.uploadReportScreen(newIdx)
+                end
+            end
+        end)
+    end
+
+    function SMART.drawReports()
+        local rp = SMART.report
+        local half = (imgui.GetContentRegionAvail().x - 8) / 2
+
+        -- ЛЕВАЯ КОЛОНКА: ХОТКЕЙ СКРИНА + ЖУРНАЛ ЗАПИСЕЙ ДЛЯ ОТЧЁТА
+        imgui.BeginChild("##repleft", imgui.ImVec2(half, 0), true)
+        imgui.TextColored(C_ACCENT_LT, ic("CAMERA") .. "Скриншот и фиксация событий")
+        imgui.Separator()
+
+        imgui.TextColored(C_DIM, "Категория для скрина / записи:")
+        imgui.PushItemWidth(imgui.GetContentRegionAvail().x - 135)
+        if imgui.BeginCombo("##repcat", SMART.REPORT_CATS[rp.selCat] or "Арест") then
+            for ci, cname in ipairs(SMART.REPORT_CATS) do
+                if imgui.Selectable(cname, rp.selCat == ci) then rp.selCat = ci end
+            end
+            imgui.EndCombo()
+        end
+        imgui.PopItemWidth()
+        imgui.SameLine(0, 6)
+        imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.48, 0.34, 0.94))
+        if imgui.Button(ic("CAMERA") .. "Скрин сейчас", imgui.ImVec2(129, 0)) then
+            SMART.captureReportScreen()
+        end
+        imgui.PopStyleColor(1)
+
+        if imgui.Checkbox("Хоткей скриншота##rshk_en", rp.uiScreenEn) then
+            settings.screenHotkeyEnabled = rp.uiScreenEn[0]; save()
+        end
+        imgui.SameLine(0, 6)
+        local hkTxt = rp.capturingKey and "Нажми клавишу..." or ("Клавиша: " .. (VK_NAMES[settings.screenHotkeyVk or 0x78] or "F9"))
+        if imgui.SmallButton(hkTxt .. "##rshk_btn") then
+            rp.capturingKey = not rp.capturingKey
+        end
+        imgui.SameLine(0, 6)
+        if imgui.Checkbox("/time##rstime", rp.uiScreenTime) then
+            settings.screenSendTime = rp.uiScreenTime[0]; save()
+        end
+
+        if imgui.Checkbox("Авто-загрузка скринов (Экспериментальная функция)##rsup", rp.uiScreenUp) then
+            settings.screenAutoUpload = rp.uiScreenUp[0]; save()
+        end
+        if settings.screenAutoUpload then
+            imgui.TextColored(C_DIM, "Хостинг:")
+            imgui.SameLine(0, 6)
+            if imgui.RadioButtonBool("Catbox (без ключа)", (settings.screenUploadHost or "catbox") == "catbox") then
+                settings.screenUploadHost = "catbox"; save()
+            end
+            imgui.SameLine(0, 8)
+            if imgui.RadioButtonBool("ImgBB", settings.screenUploadHost == "imgbb") then
+                settings.screenUploadHost = "imgbb"; save()
+            end
+            if settings.screenUploadHost == "imgbb" then
+                imgui.PushItemWidth(-1)
+                if imgui.InputTextWithHint("##imgbbk", "ImgBB API Key...", rp.imgbbKeyBuf, ffi.sizeof(rp.imgbbKeyBuf)) then
+                    settings.imgbbApiKey = ffi.string(rp.imgbbKeyBuf); save()
+                end
+                imgui.PopItemWidth()
+            end
+        end
+
+        imgui.Separator()
+        imgui.TextColored(C_DIM, "Добавить запись / ссылку вручную:")
+        imgui.PushItemWidth(imgui.GetContentRegionAvail().x - 86)
+        imgui.InputTextWithHint("##repmd", "Описание (напр. Пост КПП 30 мин)...", rp.manualDescBuf, ffi.sizeof(rp.manualDescBuf))
+        imgui.PopItemWidth()
+        imgui.SameLine(0, 4)
+        if imgui.Button(ic("PLUS") .. "В отчёт", imgui.ImVec2(82, 0)) then
+            local d = ffi.string(rp.manualDescBuf)
+            local u = ffi.string(rp.manualUrlBuf)
+            if #d > 0 or #u > 0 then
+                SMART.addReportEvent(SMART.REPORT_CATS[rp.selCat], (#d > 0 and d or SMART.REPORT_CATS[rp.selCat]), "", u, "")
+                rp.manualDescBuf[0] = 0; rp.manualUrlBuf[0] = 0
+            end
+        end
+        imgui.PushItemWidth(-1)
+        imgui.InputTextWithHint("##repmu", "URL скриншота (imgur / yapx / catbox, необязательно)...", rp.manualUrlBuf, ffi.sizeof(rp.manualUrlBuf))
+        imgui.PopItemWidth()
+
+        imgui.Separator()
+        imgui.TextColored(C_ACCENT_LT, string.format("События смены (%d):", #rp.items))
+        imgui.SameLine(imgui.GetWindowWidth() - 88)
+        if imgui.SmallButton("Очистить##repclr") then
+            rp.items = {}; rp.urlEditIdx = 0
+        end
+
+        imgui.BeginChild("##repitems", imgui.ImVec2(0, 0), true)
+        if #rp.items == 0 then
+            imgui.TextColored(C_DIM, "Пока пусто. Аресты, штрафы, розыски, 10-55, доклады и собеседования пишутся сюда автоматически.")
+        else
+            for i = #rp.items, 1, -1 do
+                local it = rp.items[i]
+                local hasUrl = it.url and #it.url > 0
+                local col = hasUrl and C_OK or C_TEXT
+                imgui.TextColored(C_GOLD, "[" .. it.cat .. "]")
+                imgui.SameLine(0, 4)
+                imgui.TextColored(col, it.time .. " " .. (it.desc or ""):sub(1, 32))
+                if it.uploading then
+                    imgui.SameLine(0, 4)
+                    imgui.TextColored(C_ACCENT_LT, "[Загрузка...]")
+                end
+                if imgui.SmallButton((hasUrl and "URL ✓" or "URL") .. "##rurl" .. i) then
+                    rp.urlEditIdx = (rp.urlEditIdx == i) and 0 or i
+                    setString(rp.urlEditBuf, it.url or "")
+                end
+                if it.file and #it.file > 0 and not hasUrl and not it.uploading then
+                    imgui.SameLine(0, 4)
+                    if imgui.SmallButton("Загрузить (Эксп.)##rup" .. i) then
+                        SMART.uploadReportScreen(i)
+                    end
+                end
+                imgui.SameLine(0, 4)
+                if imgui.SmallButton("X##rdel" .. i) then
+                    table.remove(rp.items, i)
+                    if rp.urlEditIdx == i then rp.urlEditIdx = 0 end
+                    break
+                end
+                if rp.urlEditIdx == i then
+                    imgui.PushItemWidth(imgui.GetContentRegionAvail().x - 56)
+                    imgui.InputTextWithHint("##ruedit" .. i, "https://...", rp.urlEditBuf, ffi.sizeof(rp.urlEditBuf))
+                    imgui.PopItemWidth()
+                    imgui.SameLine(0, 4)
+                    if imgui.SmallButton("OK##ruok" .. i) then
+                        it.url = ffi.string(rp.urlEditBuf)
+                        rp.urlEditIdx = 0
+                    end
+                end
+                imgui.Separator()
+            end
+        end
+        imgui.EndChild()
+        imgui.EndChild()
+
+        imgui.SameLine()
+
+        -- ПРАВАЯ КОЛОНКА: ШАБЛОНЫ ARIZONA RP + ПРЕДПРОСМОТР BB-КОДА + КОПИРОВАНИЕ
+        imgui.BeginChild("##repright", imgui.ImVec2(0, 0), true)
+        imgui.TextColored(C_ACCENT_LT, ic("CLIPBOARD") .. "Генератор BB-кода для форума Arizona RP")
+        imgui.Separator()
+
+        imgui.TextColored(C_DIM, "Шаблон форума:")
+        imgui.PushItemWidth(-1)
+        if imgui.BeginCombo("##reptpl", SMART.REPORT_TEMPLATES[rp.tplIdx] or SMART.REPORT_TEMPLATES[1]) then
+            for ti, tname in ipairs(SMART.REPORT_TEMPLATES) do
+                if imgui.Selectable(tname, rp.tplIdx == ti) then
+                    rp.tplIdx = ti
+                    settings.reportTpl = ti
+                    save()
+                end
+            end
+            imgui.EndCombo()
+        end
+        imgui.PopItemWidth()
+
+        if rp.tplIdx == 4 then
+            imgui.TextColored(C_DIM, "Переменные: {name} {rank} {tag} {unit} {date} {patrol_time} {arrests} {tickets} {wanteds} {items} {screens}")
+            imgui.PushItemWidth(-1)
+            if imgui.InputTextMultiline("##repctpl", rp.customTplBuf, ffi.sizeof(rp.customTplBuf), imgui.ImVec2(-1, 105)) then
+                settings.reportCustomTpl = ffi.string(rp.customTplBuf); save()
+            end
+            imgui.PopItemWidth()
+        end
+
+        local bb = SMART.buildReportBB(rp.tplIdx)
+        setString(rp.previewBuf, bb)
+        imgui.TextColored(C_DIM, "Предпросмотр готового BB-кода:")
+        imgui.PushItemWidth(-1)
+        imgui.InputTextMultiline("##repprev", rp.previewBuf, ffi.sizeof(rp.previewBuf), imgui.ImVec2(-1, -40))
+        imgui.PopItemWidth()
+
+        imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.52, 0.34, 0.96))
+        if imgui.Button(ic("COPY") .. "Копировать готовый BB-код для форума", imgui.ImVec2(-1, 32)) then
+            pcall(setClipboardText, u8:decode(bb))
+            notify("BB-код скопирован!", "Вставь на форум Arizona RP (Ctrl+V)", "ok", 4.0)
+        end
+        imgui.PopStyleColor(1)
+        imgui.EndChild()
+    end
+
+    -- ---------- 5. ЛИДЕР-ПАНЕЛЬ + 3-КОЛОНОЧНОЕ СОБЕСЕДОВАНИЕ + /STATS АВТОЗАПОЛНЕНИЕ ----------
+    function SMART.resetLeaderDefaults()
+        SMART.leader.cfg = {
+            main = {
+                { label = "Начать собеседование", icon = "PLAY", text = "Здравствуйте! Я {rank} {ru_name}, {tag}.\nВы пришли на собеседование в нашу организацию?" },
+                { label = "Попросить документы", icon = "ID_CARD", text = "Хорошо, предъявите пожалуйста паспорт, мед.карту и пакет лицензий.\n/n @{nick}, введите /showpass {my_id}, /showmc {my_id}, /showlic {my_id}" },
+                { label = "Расскажите о себе", icon = "USER_POLICE", text = "Расскажите немного о себе: где проживаете, чем занимались ранее?" },
+                { label = "Собеседование пройдено", icon = "CHECK", text = "Отлично, вы успешно прошли собеседование!\nСейчас я подготовлю форму и внесу вас в базу сотрудников {tag}." },
+                { label = "Пригласить в организацию", icon = "USERS", cmdInvite = true, text = "/me достал{sex} бланк контракта, форму и жетон из шкафчика\n/todo Добро пожаловать в {tag}!*передавая форму и жетон\n/invite {id}" },
+            },
+            extra = {
+                { label = "Наличие спец.рации Discord", icon = "WALKIE_TALKIE", text = "У вас имеется спец.рация «Discord» для связи со старшим составом?" },
+                { label = "Наличие опыта работы", icon = "CLIPBOARD", text = "Имеется ли у вас опыт работы в государственных структурах?" },
+                { label = "Почему именно мы?", icon = "COMMENT", text = "Почему вы решили выбрать именно наш департамент ({tag})?" },
+                { label = "Что такое адекватность?", icon = "BOOK", text = "Как вы понимаете слово «адекватность» и стрессоустойчивость?" },
+                { label = "Что такое ДМ?", icon = "TRIANGLE_EXCLAMATION", text = "Расскажите, что в вашем понимании означает аббревиатура «ДМ»?" },
+            },
+            refusals = {
+                { label = "Законопослушность", text = "К сожалению, вы нам не подходите по причине низкой законопослушности.\n/me вернул{sex} документы гражданину" },
+                { label = "Укропозависимость", text = "К сожалению, вынужден{sex} отказать — в мед.карте выявлена наркозависимость.\n/me вернул{sex} документы гражданину" },
+                { label = "Активная повестка", text = "К сожалению, отказ — у вас активная повестка, необходимо явиться в военкомат.\n/me вернул{sex} документы гражданину" },
+                { label = "Нет мед.карты", text = "К сожалению, отказ — отсутствует действующая медицинская карта.\n/me вернул{sex} документы гражданину" },
+                { label = "Нет военного билета", text = "К сожалению, отказ — для службы в {tag} необходим военный билет.\n/me вернул{sex} документы гражданину" },
+                { label = "Нет жилья", text = "К сожалению, отказ — требуется постоянное место жительства или номер в отеле.\n/me вернул{sex} документы гражданину" },
+                { label = "Состоит в ЧС", text = "К сожалению, отказ — вы числитесь в чёрном списке организации.\n/me вернул{sex} документы гражданину" },
+                { label = "Проф.непригодность", text = "К сожалению, вы нам не подходите — профессиональная непригодность.\n/me вернул{sex} документы гражданину" },
+            }
+        }
+    end
+    SMART.resetLeaderDefaults()
+
+    function SMART.isLeaderRank()
+        local rn = tonumber(settings.rankNum) or 0
+        if rn >= 9 then return true end
+        if rn >= 1 and rn <= 8 then return false end
+        -- Запасная проверка по названию должности, только если числовой ранг ещё не задан (0)
+        local rlow = ""
+        local s = tostring(settings.rank or "")
+        local out, o, i, n = {}, 0, 1, #s
+        while i <= n do
+            local b = s:byte(i)
+            if b >= 65 and b <= 90 then
+                o = o + 1; out[o] = string.char(b + 32); i = i + 1
+            elseif b == 208 and i < n then
+                local b2 = s:byte(i + 1)
+                if b2 >= 144 and b2 <= 159 then o = o + 1; out[o] = string.char(208, b2 + 32)
+                elseif b2 >= 160 and b2 <= 175 then o = o + 1; out[o] = string.char(209, b2 - 32)
+                elseif b2 == 129 then o = o + 1; out[o] = string.char(209, 145)
+                else o = o + 1; out[o] = s:sub(i, i + 1) end
+                i = i + 2
+            else
+                o = o + 1; out[o] = string.char(b); i = i + 1
+            end
+        end
+        rlow = table.concat(out)
+        if rlow == "" then return false end
+        for _, kw in ipairs({
+            "шеф", "шериф", "директор", "лидер", "зам.", "заместитель", "ассистент",
+            "chief", "sheriff", "director", "leader", "deputy", "undersheriff", "assistant",
+            "(9)", "(10)", "9 ранг", "10 ранг"
+        }) do
+            if rlow:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
+    function SMART.requireLeaderRank()
+        if SMART.isLeaderRank() then return true end
+        notify("Доступ ограничен", "Доступно только для 9–10 ранга (укажи ранг в Настройки → Профиль или через /stats)", "warn", 4.5)
+        return false
+    end
+
+    function SMART.openInterview(pid)
+        if not SMART.requireLeaderRank() then return false end
+        if pid and tonumber(pid) then
+            setTarget(tonumber(pid))
+        elseif not getTargetStatus().canAct then
+            local nid = nearestPlayer(8)
+            if nid >= 0 then setTarget(nid) end
+        end
+        SMART.leader.interviewOpen[0] = true
+        return true
+    end
+
+    function SMART.openLeaderFast(pid)
+        if not SMART.requireLeaderRank() then return false end
+        if pid and tonumber(pid) then
+            setTarget(tonumber(pid))
+        elseif not getTargetStatus().canAct then
+            local nid = nearestPlayer(8)
+            if nid >= 0 then setTarget(nid) end
+        end
+        SMART.leader.fastOpen[0] = true
+        return true
+    end
+
+    function SMART.runLeaderCmd(kind)
+        if not SMART.requireLeaderRank() then return false end
+        local ld = SMART.leader
+        local st = getTargetStatus()
+        local rnk = math.max(1, math.min(9, ld.rankBuf[0] or 2))
+        local rsn = ffi.string(ld.reasonBuf)
+        if kind == "lmenu" then
+            runText("/lmenu", {})
+            return
+        elseif kind == "gov" then
+            local g = ffi.string(ld.govBuf)
+            if #g == 0 then g = "Уважаемые жители штата! В холле {tag} проходит собеседование. Ждём всех желающих!" end
+            runText("/gov " .. g, {})
+            return
+        end
+        if not st.canAct then
+            notify("Лидер-панель", st.reason, "warn", 3.5)
+            return
+        end
+        local p = { id = tostring(st.id), number = tostring(rnk), arg = rsn, _expectedNick = st.nick }
+        if kind == "invite" then
+            if not sampIsPlayerConnected(st.id) or playerName(st.id) ~= st.nick then
+                notify("Опасность (ID сменился!)", "Игрок вышел или ID [" .. st.id .. "] занял другой — /invite отменён!", "alert", 4.5)
+                return
+            end
+            runText("/me достал{sex} контракт и форму сотрудника {tag}\n/invite {id}", p)
+            SMART.addReportEvent("Собеседование", "Принят в организацию (/invite)", st.nick)
+        elseif kind == "uninvite" then
+            if #rsn == 0 then rsn = "ПСЖ" end
+            p.arg = rsn
+            runText("/me достал{sex} КПК и оформил{sex} приказ об увольнении\n/uninvite {id} {arg}", p)
+        elseif kind == "giverank" then
+            runText("/me достал{sex} КПК и обновил{sex} должность сотрудника\n/giverank {id} {number}", p)
+        elseif kind == "fwarn" then
+            if #rsn == 0 then rsn = "Нарушение устава" end
+            p.arg = rsn
+            runText("/me открыл{sex} личное дело и вынес{sex} дисциплинарный выговор\n/fwarn {id} {arg}", p)
+        elseif kind == "unfwarn" then
+            runText("/me открыл{sex} личное дело и аннулировал{sex} выговор\n/unfwarn {id}", p)
+        end
+    end
+
+    -- Автозаполнение профиля из /stats (Экспериментальная функция)
+    function SMART.startStatsAutoFill()
+        SMART.statsFill.waiting = true
+        SMART.statsFill.startedAt = os.clock()
+        SMART.statsFill.lastMsg = "Ожидаю диалог /stats..."
+        pcall(sampSendChat, "/stats")
+        notify("Профиль из /stats (Эксп.)", "Открываю /stats для автозаполнения...", "info", 3.5)
+    end
+
+    local function toUtf8Smart(s)
+        if type(s) ~= "string" then return "" end
+        -- Если уже есть UTF-8 кириллица (\208 / \209), оставляем как есть, иначе декодируем CP1251 -> UTF-8
+        if s:find("\208[\144-\191]") or s:find("\209[\128-\143]") then
+            return s
+        end
+        return u8(s)
+    end
+
+    local function utf8Lower(s)
+        if type(s) ~= "string" then return "" end
+        local out, o, i, n = {}, 0, 1, #s
+        while i <= n do
+            local b = s:byte(i)
+            if b >= 65 and b <= 90 then
+                o = o + 1; out[o] = string.char(b + 32)
+                i = i + 1
+            elseif b == 208 and i < n then
+                local b2 = s:byte(i + 1)
+                if b2 >= 144 and b2 <= 159 then
+                    o = o + 1; out[o] = string.char(208, b2 + 32)
+                elseif b2 >= 160 and b2 <= 175 then
+                    o = o + 1; out[o] = string.char(209, b2 - 32)
+                elseif b2 == 129 then
+                    o = o + 1; out[o] = string.char(209, 145)
+                else
+                    o = o + 1; out[o] = s:sub(i, i + 1)
+                end
+                i = i + 2
+            else
+                o = o + 1; out[o] = string.char(b)
+                i = i + 1
+            end
+        end
+        return table.concat(out)
+    end
+
+    local function utf8Truncate(s, maxChars)
+        if type(s) ~= "string" then return "" end
+        local chars, i, n = 0, 1, #s
+        while i <= n do
+            local b = s:byte(i)
+            local step = (b < 128) and 1 or ((b < 224) and 2 or ((b < 240) and 3 or 4))
+            if chars >= maxChars then return s:sub(1, i - 1) end
+            chars = chars + 1
+            i = i + step
+        end
+        return s
+    end
+
+    local function mapOrgToTag(orgU8)
+        local low = utf8Lower(orgU8)
+        if low:find("lspd", 1, true) or low:find("лспд", 1, true) or low:find("лос%-сантос") or low:find("полиция лс", 1, true) then return "ЛСПД"
+        elseif low:find("sfpd", 1, true) or low:find("сфпд", 1, true) or low:find("сан%-фиерро") or low:find("полиция сф", 1, true) then return "СФПД"
+        elseif low:find("lvpd", 1, true) or low:find("лвпд", 1, true) or low:find("лас%-вентурас") or low:find("полиция лв", 1, true) then return "ЛВПД"
+        elseif low:find("rcsd", 1, true) or low:find("ркшд", 1, true) or low:find("областная", 1, true) or low:find("red county", 1, true) then return "РКШД"
+        elseif low:find("swat", 1, true) or low:find("сват", 1, true) or low:find("спецназ", 1, true) then return "СВАТ"
+        elseif low:find("fbi", 1, true) or low:find("фбр", 1, true) then return "ФБР"
+        end
+        local clean = orgU8:gsub("^%s+", ""):gsub("%s+$", "")
+        local clow = utf8Lower(clean)
+        if clean == "" or clow == "нет" or clow == "отсутствует" then return nil end
+        return utf8Truncate(clean, 20)
+    end
+
+    local function hasCyrillicU8(s)
+        if type(s) ~= "string" then return false end
+        return (s:find("\208[\144-\191]") ~= nil) or (s:find("\209[\128-\143]") ~= nil)
+            or (s:find("\208\129", 1, true) ~= nil) or (s:find("\209\145", 1, true) ~= nil)
+    end
+
+    local function utf8Capitalize(s)
+        if type(s) ~= "string" or #s == 0 then return "" end
+        local b = s:byte(1)
+        if b >= 97 and b <= 122 then
+            return string.char(b - 32) .. s:sub(2)
+        elseif b == 208 and #s >= 2 then
+            local b2 = s:byte(2)
+            if b2 >= 176 and b2 <= 191 then
+                return string.char(208, b2 - 32) .. s:sub(3)
+            end
+        elseif b == 209 and #s >= 2 then
+            local b2 = s:byte(2)
+            if b2 >= 128 and b2 <= 143 then
+                return string.char(208, b2 + 32) .. s:sub(3)
+            elseif b2 == 145 then
+                return string.char(208, 129) .. s:sub(3)
+            end
+        end
+        return s
+    end
+
+    local EN_NAME_DICT = {
+        luke = "Люк", john = "Джон", jack = "Джек", michael = "Майкл", alex = "Алекс",
+        max = "Макс", goji = "Годжи", james = "Джеймс", william = "Уильям", thomas = "Томас",
+        david = "Дэвид", daniel = "Даниэль", kevin = "Кевин", brian = "Брайан", ryan = "Райан",
+        tyler = "Тайлер", ethan = "Итан", noah = "Ной", mason = "Мейсон", liam = "Лиам",
+        lucas = "Лукас", oliver = "Оливер", henry = "Генри", jacob = "Джейкоб", logan = "Логан",
+        benjamin = "Бенджамин", samuel = "Сэмюэль", joseph = "Джозеф", anthony = "Энтони",
+        andrew = "Эндрю", joshua = "Джошуа", christopher = "Кристофер", matthew = "Мэттью",
+        nathan = "Нейтан", dylan = "Дилан", caleb = "Калеб", owen = "Оуэн", gabriel = "Габриэль",
+        carter = "Картер", wyatt = "Уайатт", julian = "Джулиан", leo = "Лео", lincoln = "Линкольн",
+        adam = "Адам", anna = "Анна", maria = "Мария", sofia = "София", emma = "Эмма",
+        olivia = "Оливия", mia = "Миа", chloe = "Хлоя", emily = "Эмили", kate = "Кейт", alice = "Элис",
+        smith = "Смит", johnson = "Джонсон", williams = "Уильямс", brown = "Браун", jones = "Джонс",
+        miller = "Миллер", davis = "Дэвис", wilson = "Уилсон", taylor = "Тейлор", anderson = "Андерсон",
+        moore = "Мур", jackson = "Джексон", martin = "Мартин", lee = "Ли", white = "Уайт",
+        harris = "Харрис", clark = "Кларк", lewis = "Льюис", walker = "Уокер", hall = "Холл",
+        young = "Янг", king = "Кинг", wright = "Райт", scott = "Скотт", green = "Грин",
+        baker = "Бейкер", adams = "Адамс", nelson = "Нельсон", hill = "Хилл", parker = "Паркер",
+        cooper = "Купер", morgan = "Морган", reed = "Рид", cook = "Кук", bell = "Белл",
+        brooks = "Брукс", price = "Прайс", wood = "Вуд", ross = "Росс", ford = "Форд",
+        cole = "Коул", west = "Уэст", jordan = "Джордан", fisher = "Фишер", black = "Блэк",
+        stone = "Стоун", fox = "Фокс", wayne = "Уэйн", kent = "Кент", allen = "Аллен",
+        mark = "Марк", frank = "Фрэнк", paul = "Пол", george = "Джордж", richard = "Ричард",
+        charles = "Чарльз", robert = "Роберт", edward = "Эдвард", eric = "Эрик", steve = "Стив",
+        steven = "Стивен", peter = "Питер", nick = "Ник", chris = "Крис", tom = "Том",
+        sam = "Сэм", ben = "Бен", dan = "Дэн", mike = "Майк", jake = "Джейк", kyle = "Кайл",
+        sean = "Шон", jason = "Джейсон", justin = "Джастин", brandon = "Брэндон", aaron = "Аарон",
+        connor = "Коннор", evan = "Эван", isaac = "Айзек", sebastian = "Себастьян", adrian = "Адриан",
+        victor = "Виктор", roman = "Роман", ivan = "Иван", vladimir = "Владимир", sergey = "Сергей",
+        dmitry = "Дмитрий", nikita = "Никита", artem = "Артём", kirill = "Кирилл", andrey = "Андрей",
+        egor = "Егор", maksim = "Максим", daniil = "Даниил", mikhail = "Михаил", aleksey = "Алексей",
+        pavel = "Павел", anton = "Антон", denis = "Денис", igor = "Игорь", oleg = "Олег",
+        ruslan = "Руслан", timur = "Тимур", arthur = "Артур", patrick = "Патрик", marcus = "Маркус",
+        vincent = "Винсент", dominic = "Доминик", carlos = "Карлос", diego = "Диего", tony = "Тони",
+        johnny = "Джонни", billy = "Билли", bobby = "Бобби", jimmy = "Джимми", rick = "Рик",
+        dante = "Данте", leon = "Леон", raymond = "Рэймонд", bruce = "Брюс", trevor = "Тревор",
+        carl = "Карл", tommy = "Томми", niko = "Нико", elena = "Елена", sarah = "Сара",
+        jessica = "Джессика", ashley = "Эшли", amanda = "Аманда", megan = "Меган", hannah = "Ханна",
+        rachel = "Рейчел", laura = "Лаура", victoria = "Виктория", diana = "Диана", eva = "Ева",
+        bella = "Белла", luna = "Луна", lily = "Лили", zoe = "Зои", grace = "Грейс", claire = "Клэр"
+    }
+
+    local EN_DIGRAPHS = {
+        { "shch", "щ" }, { "tion", "шн" }, { "sion", "жн" },
+        { "sch", "щ" }, { "tch", "ч" }, { "dge", "дж" }, { "igh", "ай" }, { "eigh", "ей" },
+        { "sh", "ш" }, { "ch", "ч" }, { "zh", "ж" }, { "kh", "х" }, { "ph", "ф" },
+        { "th", "т" }, { "ck", "к" }, { "ts", "ц" }, { "qu", "кв" },
+        { "yu", "ю" }, { "ya", "я" }, { "yo", "ё" }, { "oo", "у" }, { "ee", "и" },
+        { "ji", "джи" }, { "ge", "дже" }, { "gi", "джи" }, { "gy", "джи" },
+        { "je", "дже" }, { "ja", "джа" }, { "jo", "джо" }, { "ju", "джу" },
+        { "ai", "ей" }, { "ay", "эй" }, { "ey", "эй" }, { "ou", "ау" }, { "ow", "оу" },
+        { "oi", "ой" }, { "oy", "ой" }, { "wh", "у" }, { "kn", "н" }, { "gh", "г" },
+        { "ce", "се" }, { "ci", "си" }, { "cy", "си" },
+    }
+
+    local EN_SINGLE = {
+        a = "а", b = "б", c = "к", d = "д", e = "е", f = "ф", g = "г", h = "х",
+        i = "и", j = "дж", k = "к", l = "л", m = "м", n = "н", o = "о", p = "п",
+        q = "к", r = "р", s = "с", t = "т", u = "у", v = "в", w = "в", x = "кс",
+        y = "и", z = "з"
+    }
+
+    function SMART.enToRuName(nameStr)
+        if type(nameStr) ~= "string" then return "" end
+        local clean = nameStr:gsub("_", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if clean == "" then return "" end
+        if hasCyrillicU8(clean) then return clean end
+
+        local parts = {}
+        for word in clean:gmatch("[^%s%-]+") do
+            local low = word:lower()
+            local known = EN_NAME_DICT[low]
+            if known then
+                parts[#parts + 1] = known
+            else
+                local out, i, n = {}, 1, #low
+                while i <= n do
+                    local matched = false
+                    for _, dg in ipairs(EN_DIGRAPHS) do
+                        local pat = dg[1]
+                        if low:sub(i, i + #pat - 1) == pat then
+                            out[#out + 1] = dg[2]
+                            i = i + #pat
+                            matched = true
+                            break
+                        end
+                    end
+                    if not matched then
+                        local ch = low:sub(i, i)
+                        out[#out + 1] = EN_SINGLE[ch] or ch
+                        i = i + 1
+                    end
+                end
+                parts[#parts + 1] = utf8Capitalize(table.concat(out))
+            end
+        end
+        return table.concat(parts, " ")
+    end
+
+    local EN_RANK_PHRASES = {
+        { "assistant chief", "Ассистент шефа" },
+        { "deputy chief", "Зам. шефа" },
+        { "deputy sheriff", "Зам. шерифа" },
+        { "deputy director", "Зам. директора" },
+        { "assistant director", "Ассистент директора" },
+        { "deputy commander", "Зам. командира" },
+        { "chief of police", "Шеф полиции" },
+        { "police chief", "Шеф полиции" },
+        { "patrol officer", "Патрульный офицер" },
+        { "police officer", "Офицер полиции" },
+        { "police cadet", "Кадет полиции" },
+        { "academy student", "Курсант академии" },
+        { "staff sergeant", "Старший сержант" },
+        { "master sergeant", "Мастер-сержант" },
+        { "first sergeant", "Первый сержант" },
+        { "special agent", "Спец. агент" },
+        { "senior officer", "Старший офицер" },
+        { "junior officer", "Младший офицер" },
+        { "senior sergeant", "Старший сержант" },
+        { "junior sergeant", "Младший сержант" },
+        { "senior agent", "Старший агент" },
+        { "junior agent", "Младший агент" },
+        { "watch commander", "Командир смены" },
+        { "swat operator", "Оперативник СВАТ" },
+    }
+
+    local EN_RANK_WORDS = {
+        cadet = "Кадет", trainee = "Стажёр", recruit = "Рекрут", intern = "Стажёр",
+        student = "Курсант", officer = "Офицер", corporal = "Капрал", sergeant = "Сержант",
+        lieutenant = "Лейтенант", captain = "Капитан", major = "Майор", commander = "Командир",
+        inspector = "Инспектор", detective = "Детектив", trooper = "Трупер", agent = "Агент",
+        supervisor = "Супервайзер", commissioner = "Комиссар", undersheriff = "Зам. шерифа",
+        chief = "Шеф", sheriff = "Шериф", director = "Директор", leader = "Лидер",
+        deputy = "Зам.", assistant = "Ассистент", operator = "Оперативник",
+        curator = "Куратор", head = "Глава", minister = "Министр", marshal = "Маршал",
+        junior = "Младший", senior = "Старший", first = "Первый", second = "Второй", third = "Третий"
+    }
+
+    function SMART.enToRuRank(rankStr)
+        if type(rankStr) ~= "string" then return "" end
+        local clean = rankStr:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if clean == "" then return "" end
+        if hasCyrillicU8(clean) and not clean:find("[A-Za-z][A-Za-z][A-Za-z]") then
+            return clean
+        end
+
+        local work = clean
+        -- Многословные звания (регистронезависимо)
+        for _, ph in ipairs(EN_RANK_PHRASES) do
+            local lowWork = work:lower()
+            local sIdx, eIdx = lowWork:find(ph[1], 1, true)
+            if sIdx then
+                work = work:sub(1, sIdx - 1) .. ph[2] .. work:sub(eIdx + 1)
+            end
+        end
+        -- Отдельные слова (кроме римских цифр I/II/III/IV/V)
+        work = work:gsub("([A-Za-z]+)", function(w)
+            local low = w:lower()
+            if EN_RANK_WORDS[low] then return EN_RANK_WORDS[low] end
+            return w
+        end)
+        work = work:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        return utf8Capitalize(work)
+    end
+
+    local function inferRankNumFromText(rankU8)
+        local low = utf8Lower(rankU8 or "")
+        if low == "" then return 0 end
+        if low:find("зам.", 1, true) or low:find("заместитель", 1, true) or low:find("deputy", 1, true)
+            or low:find("undersheriff", 1, true) or low:find("assistant", 1, true) or low:find("ассистент", 1, true) then
+            return 9
+        end
+        if low:find("шеф", 1, true) or low:find("шериф", 1, true) or low:find("директор", 1, true)
+            or low:find("chief", 1, true) or low:find("sheriff", 1, true) or low:find("director", 1, true)
+            or low:find("лидер", 1, true) or low:find("leader", 1, true) then
+            return 10
+        end
+        return 0
+    end
+
+    local function extractRankNum(str)
+        if type(str) ~= "string" or str == "" then return 0 end
+        local n = tonumber(str:match("%(%s*(%d+)%s*%)"))
+            or tonumber(str:match("%[%s*(%d+)%s*%]"))
+            or tonumber(utf8Lower(str):match("(%d+)%s*ранг"))
+            or tonumber(str:match("^%s*%[?(%d+)%]?%s*$"))
+        if n and n >= 1 and n <= 10 then return n end
+        return 0
+    end
+
+    function SMART.parseStatsDialog(titleRaw, textRaw)
+        local titleU8 = stripColors(toUtf8Smart(titleRaw or ""))
+        local textU8 = stripColors(toUtf8Smart(textRaw or ""))
+        local looksStats = titleU8:find("Статистика", 1, true) or textU8:find("Имя:", 1, true) or textU8:find("Организация:", 1, true) or textU8:find("Должность:", 1, true)
+        if not looksStats then return false end
+
+        local filled = {}
+        local rawNameLine = textU8:match("Имя:%s*([^\r\n]+)") or textU8:match("Ник:%s*([^\r\n]+)")
+        if rawNameLine then
+            local s = rawNameLine:gsub("^%s+", ""):gsub("%s+$", "")
+            s = s:gsub("%[%s*№[^%]]*%]", "")      -- убрать [№1094002]
+            s = s:gsub("%[%s*%d+%s*%]", "")       -- убрать [1094002]
+            s = s:gsub("%([^%)]*%)", "")          -- убрать (...)
+            s = s:gsub("№%s*%d+", "")             -- убрать №1094002
+            s = s:gsub("^%s*%[(.*)%]%s*$", "%1")  -- снять внешние [...]
+            s = s:gsub("%[[^%]]*%]", "")          -- убрать оставшиеся [...]
+            s = s:gsub("[%[%]]", ""):gsub("№", "")
+            s = s:gsub("_", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+            local ruName = SMART.enToRuName(s)
+            if #ruName >= 3 then
+                settings.ruName = ruName
+                filled[#filled + 1] = "Имя: " .. ruName
+            end
+        end
+
+        local rawOrgLine = textU8:match("Организация:%s*([^\r\n]+)") or textU8:match("Фракция:%s*([^\r\n]+)")
+        if rawOrgLine then
+            local orgClean = rawOrgLine:gsub("^%s*%[(.*)%]%s*$", "%1"):gsub("%[%s*№[^%]]*%]", ""):gsub("[%[%]]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+            local mapped = mapOrgToTag(orgClean)
+            if mapped then
+                settings.tag = mapped
+                settings.depMyTag = "[" .. mapped .. "]"
+                filled[#filled + 1] = "Тег: " .. mapped
+            end
+        end
+
+        local rawRankLine = textU8:match("Должность:%s*([^\r\n]+)") or textU8:match("Ранг:%s*([^\r\n]+)")
+        local rawRankOnlyLine = textU8:match("Ранг:%s*([^\r\n]+)")
+        local parsedRankNum = extractRankNum(rawRankLine)
+        if parsedRankNum == 0 then parsedRankNum = extractRankNum(rawRankOnlyLine) end
+        if parsedRankNum == 0 then parsedRankNum = extractRankNum(rawOrgLine) end
+
+        local translatedRank = ""
+        if rawRankLine then
+            local rk = rawRankLine
+            rk = rk:gsub("%(%s*%d+%s*%)", "")
+            rk = rk:gsub("%[%s*%d+%s*%]", "")
+            rk = rk:gsub("^%s*%[(.*)%]%s*$", "%1")
+            rk = rk:gsub("[%[%]]", ""):gsub("№%s*%d+", "")
+            rk = rk:gsub("^%s+", ""):gsub("%s+$", "")
+            local rlow = utf8Lower(rk)
+            if #rk >= 2 and rlow ~= "нет" and rlow ~= "отсутствует" and not rk:match("^%d+$") then
+                translatedRank = SMART.enToRuRank(rk)
+                settings.rank = translatedRank
+                filled[#filled + 1] = "Звание: " .. translatedRank
+            end
+        end
+
+        if parsedRankNum == 0 then
+            parsedRankNum = inferRankNumFromText((rawRankLine or "") .. " " .. translatedRank)
+        end
+        if parsedRankNum >= 1 and parsedRankNum <= 10 then
+            settings.rankNum = parsedRankNum
+            filled[#filled + 1] = "Ранг: " .. parsedRankNum
+        end
+
+        if #filled == 0 then return false end
+        syncUi()
+        save()
+        SMART.statsFill.lastMsg = "Заполнено: " .. table.concat(filled, " | ")
+        notify("Профиль заполнен из /stats!", table.concat(filled, ", "), "ok", 5.0)
+        return true
+    end
+
+    function SMART.drawLeaderTab()
+        local ld = SMART.leader
+        if imgui.BeginTabBar("##leadertabs") then
+            if imgui.BeginTabItem(ic("SHIELD") .. "Управление (Лидер / Зам)") then
+                local half = (imgui.GetContentRegionAvail().x - 8) / 2
+                imgui.BeginChild("##ldleft", imgui.ImVec2(half, 0), true)
+                imgui.TextColored(C_ACCENT_LT, ic("USERS") .. "Быстрый доступ к окнам лидера")
+                imgui.Separator()
+
+                imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.16, 0.44, 0.78, 0.94))
+                if imgui.Button(ic("COMMENT") .. "Открыть Собеседование (3 колонки)", imgui.ImVec2(-1, 34)) then
+                    SMART.openInterview()
+                end
+                imgui.PopStyleColor(1)
+
+                if imgui.Button(ic("BOLT") .. "Лидер Фаст-меню (Alt+L / /lfast)", imgui.ImVec2(-1, 30)) then
+                    SMART.openLeaderFast()
+                end
+
+                imgui.Separator()
+                imgui.TextColored(C_ACCENT_LT, ic("SLIDERS") .. "Параметры кадровых команд")
+                imgui.PushItemWidth(100)
+                imgui.InputInt("Ранг (1-9)##ldrnk", ld.rankBuf, 1, 1)
+                if ld.rankBuf[0] < 1 then ld.rankBuf[0] = 1 end
+                if ld.rankBuf[0] > 9 then ld.rankBuf[0] = 9 end
+                imgui.PopItemWidth()
+                imgui.PushItemWidth(-1)
+                imgui.TextColored(C_DIM, "Причина (/uninvite, /fwarn):")
+                imgui.InputTextWithHint("##ldrsn", "Напр.: ПСЖ / Нарушение устава...", ld.reasonBuf, ffi.sizeof(ld.reasonBuf))
+                imgui.TextColored(C_DIM, "Текст гос. волны (/gov):")
+                imgui.InputTextWithHint("##ldgov", "Сообщение в /gov...", ld.govBuf, ffi.sizeof(ld.govBuf))
+                imgui.PopItemWidth()
+                imgui.EndChild()
+
+                imgui.SameLine()
+                imgui.BeginChild("##ldright", imgui.ImVec2(0, 0), true)
+                imgui.TextColored(C_ACCENT_LT, ic("BADGE_SHERIFF") .. "Кадровые действия (с RP-отыгровкой)")
+                imgui.Separator()
+                local bw = (imgui.GetContentRegionAvail().x - 8) / 2
+                imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.48, 0.34, 0.92))
+                if imgui.Button(ic("PLUS") .. "Принять (/invite)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("invite") end
+                imgui.PopStyleColor(1)
+                imgui.SameLine()
+                if imgui.Button(ic("STAR") .. "Изменить ранг (/giverank)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("giverank") end
+
+                if imgui.Button(ic("TRIANGLE_EXCLAMATION") .. "Выговор (/fwarn)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("fwarn") end
+                imgui.SameLine()
+                if imgui.Button(ic("CHECK") .. "Снять выговор (/unfwarn)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("unfwarn") end
+
+                imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.56, 0.18, 0.22, 0.92))
+                if imgui.Button(ic("XMARK") .. "Уволить (/uninvite)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("uninvite") end
+                imgui.PopStyleColor(1)
+                imgui.SameLine()
+                if imgui.Button(ic("BULLHORN") .. "Гос. волна (/gov)", imgui.ImVec2(bw, 30)) then SMART.runLeaderCmd("gov") end
+
+                if imgui.Button(ic("GEAR") .. "Меню лидера (/lmenu)", imgui.ImVec2(-1, 30)) then SMART.runLeaderCmd("lmenu") end
+
+                imgui.Separator()
+                imgui.TextColored(C_DIM, "Горячие клавиши и команды:")
+                imgui.TextWrapped("• Alt+L или /lfast — быстрое меню лидера на цель\n• /interview или /sobes [id] — окно собеседования (3 колонки)\n• Выбери цель в шапке или наведи ПКМ перед действием.")
+                imgui.EndChild()
+                imgui.EndTabItem()
+            end
+
+            if imgui.BeginTabItem(ic("PEN_TO_SQUARE") .. "Редактор собеседования") then
+                local list = (ld.edKind == "refusals") and ld.cfg.refusals or ld.cfg.extra
+                imgui.BeginChild("##ldedl", imgui.ImVec2(220, 0), true)
+                if imgui.RadioButtonBool("Дополнительно", ld.edKind == "extra") then ld.edKind = "extra"; ld.edIdx = 0 end
+                imgui.SameLine()
+                if imgui.RadioButtonBool("Отказы", ld.edKind == "refusals") then ld.edKind = "refusals"; ld.edIdx = 0 end
+                list = (ld.edKind == "refusals") and ld.cfg.refusals or ld.cfg.extra
+                imgui.Separator()
+                if imgui.Button(ic("PLUS") .. "Добавить пункт##ldadd", imgui.ImVec2(-1, 26)) then
+                    ld.edIdx = 0
+                    setString(ld.edLabelBuf, ""); setString(ld.edTextBuf, "")
+                end
+                imgui.BeginChild("##ldedscroll", imgui.ImVec2(0, -32), false)
+                for i, item in ipairs(list) do
+                    if imgui.Selectable((item.label or "?") .. "##ldit" .. i, ld.edIdx == i) then
+                        ld.edIdx = i
+                        setString(ld.edLabelBuf, item.label or "")
+                        setString(ld.edTextBuf, item.text or "")
+                    end
+                end
+                imgui.EndChild()
+                if imgui.Button(ic("ROTATE_LEFT") .. "Сброс по умолчанию##ldrst", imgui.ImVec2(-1, 26)) then
+                    SMART.resetLeaderDefaults(); ld.edIdx = 0; save()
+                    notify("Собеседование", "Вопросы и отказы сброшены по умолчанию", "info", 2.5)
+                end
+                imgui.EndChild()
+
+                imgui.SameLine()
+                imgui.BeginChild("##ldedr", imgui.ImVec2(0, 0), true)
+                imgui.TextColored(C_ACCENT_LT, (ld.edKind == "refusals") and "Редактирование отказа" or "Редактирование вопроса")
+                imgui.Separator()
+                imgui.PushItemWidth(-1)
+                imgui.TextColored(C_DIM, "Название кнопки:")
+                imgui.InputText("##ldelbl", ld.edLabelBuf, ffi.sizeof(ld.edLabelBuf))
+                imgui.TextColored(C_DIM, "Текст в чат (поддерживает {nick}, {tag}, {rank}, {ru_name}, {sex}, {my_id}):")
+                imgui.InputTextMultiline("##ldetxt", ld.edTextBuf, ffi.sizeof(ld.edTextBuf), imgui.ImVec2(-1, -44))
+                imgui.PopItemWidth()
+
+                if imgui.Button(ic("FLOPPY_DISK") .. "Сохранить пункт##ldsv", imgui.ImVec2(150, 28)) then
+                    local lbl = ffi.string(ld.edLabelBuf)
+                    local txt = ffi.string(ld.edTextBuf)
+                    if #lbl > 0 and #txt > 0 then
+                        local rec = { label = lbl, icon = (ld.edKind == "refusals") and "XMARK" or "COMMENT", text = txt }
+                        if ld.edIdx > 0 and list[ld.edIdx] then list[ld.edIdx] = rec
+                        else list[#list + 1] = rec; ld.edIdx = #list end
+                        save()
+                        notify("Собеседование", "Пункт «" .. lbl .. "» сохранён", "ok", 2.5)
+                    end
+                end
+                if ld.edIdx > 0 and list[ld.edIdx] then
+                    imgui.SameLine()
+                    if imgui.Button(ic("TRASH") .. "Удалить##lddel", imgui.ImVec2(110, 28)) then
+                        table.remove(list, ld.edIdx); ld.edIdx = 0; save()
+                    end
+                end
+                imgui.EndChild()
+                imgui.EndTabItem()
+            end
+            imgui.EndTabBar()
+        end
+    end
+
+    -- Отдельное 3-колоночное окно Собеседования (по стилю Референса 4 в Native Dark)
+    function SMART.drawInterviewWindow()
+        local ld = SMART.leader
+        if not SMART.isLeaderRank() then
+            ld.interviewOpen[0] = false
+            return
+        end
+        local st = getTargetStatus()
+        if st.id ~= ld.intProgressTargetId then
+            SMART.intProgress = {}
+            ld.intProgressTargetId = st.id
+        end
+        local p = { id = tostring(st.id), _expectedNick = st.nick }
+
+        local doneCnt = 0
+        for _ in pairs(SMART.intProgress) do doneCnt = doneCnt + 1 end
+
+        local sw, sh = getScreenResolution()
+        imgui.SetNextWindowPos(imgui.ImVec2(sw / 2, sh / 2), imgui.Cond.Appearing, imgui.ImVec2(0.5, 0.5))
+        imgui.SetNextWindowSize(imgui.ImVec2(860, 425), imgui.Cond.FirstUseEver)
+        local rnd = math.min(14, settings.uiRounding or 10)
+        imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, rnd)
+        imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, math.max(6, rnd - 2))
+        imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, math.max(6, rnd - 2))
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(12, 10))
+        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(settings.bgR, settings.bgG, settings.bgB, 0.96))
+        imgui.PushStyleColor(imgui.Col.Border, C_ACCENT)
+
+        local flags = imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoCollapse
+        if imgui.Begin("##ph_interview", ld.interviewOpen, flags) then
+            imgui.SetWindowFontScale(settings.uiScale or 1.0)
+            local winW = imgui.GetWindowWidth()
+            local hdrTxt = ic("USER_POLICE") .. "Проведение собеседования" .. (doneCnt > 0 and ("  •  Пройдено шагов: " .. doneCnt) or "")
+            local tw = imgui.CalcTextSize(hdrTxt).x
+            imgui.SetCursorPosX(math.max(12, (winW - tw) * 0.5 - 12))
+            pushFontBig()
+            imgui.TextColored(C_TEXT, hdrTxt)
+            popFontBig()
+            imgui.SameLine(math.max(20, winW - 36))
+            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0, 0, 0, 0))
+            imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.74, 0.20, 0.24, 0.90))
+            if imgui.Button((icOnly("XMARK") ~= "" and icOnly("XMARK") or "X") .. "##intclose", imgui.ImVec2(24, 24)) then
+                ld.interviewOpen[0] = false
+            end
+            imgui.PopStyleColor(2)
+
+            -- Живая шапка цели: статус-индикатор (Ник [ID] • LVL X) + [ID] + [Ближ.] + [Сброс прогресса]
+            local dotCol = (st.status == "online" and C_OK)
+                or (st.status == "online_far" and C_GOLD)
+                or ((st.status == "offline" or st.status == "swapped") and C_BAD)
+                or C_WARN
+            local barBg = (st.status == "offline" or st.status == "swapped")
+                and imgui.ImVec4(0.26, 0.08, 0.10, 0.88) or C_BG_CARD
+            imgui.PushStyleColor(imgui.Col.ChildBg, barBg)
+            imgui.PushStyleColor(imgui.Col.Border, (st.status == "offline" or st.status == "swapped") and C_BAD or C_BORDER)
+            imgui.BeginChild("##int_hdr", imgui.ImVec2(0, 38), true, imgui.WindowFlags.NoScrollbar)
+            imgui.SetCursorPosY(9)
+            if st.canAct then
+                local lvl = (st.info and st.info.score) or sampGetPlayerScore(st.id) or 0
+                imgui.TextColored(dotCol, "●")
+                imgui.SameLine(0, 5)
+                imgui.TextColored(C_TEXT, st.nick .. " [" .. st.id .. "]")
+                imgui.SameLine(0, 6)
+                imgui.TextColored(C_ACCENT_LT, "• LVL " .. tostring(lvl))
+            elseif st.status == "offline" or st.status == "swapped" then
+                imgui.TextColored(C_BAD, "● " .. st.shortBadge .. ": " .. (st.lockedNick ~= "" and st.lockedNick or ("ID " .. st.id)))
+            else
+                imgui.TextColored(C_WARN, "● Кандидат не выбран — введи ID или нажми «Ближ.»")
+            end
+
+            local hdrW = imgui.GetWindowWidth()
+            imgui.SameLine(math.max(260, hdrW - 318))
+            imgui.SetCursorPosY(6)
+            imgui.TextColored(C_DIM, "ID:")
+            imgui.SameLine(0, 4)
+            imgui.PushItemWidth(56)
+            if imgui.InputInt("##int_tid", targetId, 0, 0) then
+                setTarget(targetId[0])
+            end
+            imgui.PopItemWidth()
+            imgui.SameLine(0, 6)
+            if imgui.Button(ic("CROSSHAIRS") .. "Ближ.##int_near", imgui.ImVec2(72, 24)) then
+                local nid = nearestPlayer(15)
+                if nid >= 0 then
+                    setTarget(nid)
+                else
+                    notify("Собеседование", "Рядом нет игроков в радиусе 15м", "warn", 2.5)
+                end
+            end
+            imgui.SameLine(0, 6)
+            if imgui.Button(ic("ROTATE_LEFT") .. "Сброс прогресса##int_rst", imgui.ImVec2(142, 24)) then
+                SMART.intProgress = {}
+                notify("Собеседование", "Прогресс шагов сброшен", "info", 2.0)
+            end
+            imgui.EndChild()
+            imgui.PopStyleColor(2)
+
+            local availW = imgui.GetContentRegionAvail().x
+            local col1W = math.floor(availW * 0.34)
+            local col2W = math.floor(availW * 0.35)
+            local col3W = math.max(170, availW - col1W - col2W - 16)
+            local colH = math.max(230, imgui.GetContentRegionAvail().y - 4)
+            local btnBlue = imgui.ImVec4(C_ACCENT.x * 0.44, C_ACCENT.y * 0.52, C_ACCENT.z * 0.68, 0.94)
+            local btnBlueHov = imgui.ImVec4(C_ACCENT.x * 0.62, C_ACCENT.y * 0.68, C_ACCENT.z * 0.86, 1.0)
+            local btnDone = imgui.ImVec4(0.14, 0.42, 0.28, 0.94)
+            local btnDoneHov = imgui.ImVec4(0.18, 0.54, 0.36, 1.0)
+
+            -- Колонка 1: Основное
+            imgui.PushStyleColor(imgui.Col.ChildBg, C_BG_CARD)
+            imgui.BeginChild("##int_c1", imgui.ImVec2(col1W, colH), true)
+            local h1 = ic("CLIPBOARD") .. "Основное"
+            imgui.SetCursorPosX(math.max(8, (col1W - imgui.CalcTextSize(h1).x) * 0.5))
+            imgui.TextColored(C_ACCENT_LT, h1)
+            imgui.Separator()
+            for i, it in ipairs(ld.cfg.main or {}) do
+                local key = "m_" .. i
+                local isDone = SMART.intProgress[key] == true
+                local lbl = (isDone and "✓ " or ic(it.icon or "PLAY")) .. (it.label or "") .. "##im_" .. i
+                imgui.PushStyleColor(imgui.Col.Button, isDone and btnDone or btnBlue)
+                imgui.PushStyleColor(imgui.Col.ButtonHovered, isDone and btnDoneHov or btnBlueHov)
+                if imgui.Button(lbl, imgui.ImVec2(-1, 38)) then
+                    if it.cmdInvite then
+                        if not st.canAct or st.id < 0 or not sampIsPlayerConnected(st.id) or playerName(st.id) ~= st.nick then
+                            local msg = (not st.canAct and st.reason) or ("Игрок вышел или ID [" .. tostring(st.id) .. "] занял другой — /invite отменён!")
+                            notify("Опасность (офф/смена ID)!", msg, "alert", 4.5)
+                        else
+                            runText(it.text, p)
+                            SMART.intProgress[key] = true
+                            SMART.addReportEvent("Собеседование", "Принят на собеседовании (/invite)", st.nick)
+                        end
+                    else
+                        runText(it.text, p)
+                        SMART.intProgress[key] = true
+                    end
+                end
+                imgui.PopStyleColor(2)
+            end
+            imgui.EndChild()
+            imgui.PopStyleColor(1)
+
+            imgui.SameLine(0, 8)
+
+            -- Колонка 2: Дополнительно
+            imgui.PushStyleColor(imgui.Col.ChildBg, C_BG_CARD)
+            imgui.BeginChild("##int_c2", imgui.ImVec2(col2W, colH), true)
+            local h2 = ic("COMMENT") .. "Дополнительно"
+            imgui.SetCursorPosX(math.max(8, (col2W - imgui.CalcTextSize(h2).x) * 0.5))
+            imgui.TextColored(C_ACCENT_LT, h2)
+            imgui.Separator()
+            for i, it in ipairs(ld.cfg.extra or {}) do
+                local key = "e_" .. i
+                local isDone = SMART.intProgress[key] == true
+                local lbl = (isDone and "✓ " or ic(it.icon or "COMMENT")) .. (it.label or "") .. "##ie_" .. i
+                imgui.PushStyleColor(imgui.Col.Button, isDone and btnDone or btnBlue)
+                imgui.PushStyleColor(imgui.Col.ButtonHovered, isDone and btnDoneHov or btnBlueHov)
+                if imgui.Button(lbl, imgui.ImVec2(-1, 38)) then
+                    runText(it.text, p)
+                    SMART.intProgress[key] = true
+                end
+                imgui.PopStyleColor(2)
+            end
+            imgui.EndChild()
+            imgui.PopStyleColor(1)
+
+            imgui.SameLine(0, 8)
+
+            -- Колонка 3: Отказы + своя причина отказа
+            imgui.PushStyleColor(imgui.Col.ChildBg, C_BG_CARD)
+            imgui.BeginChild("##int_c3", imgui.ImVec2(col3W, colH), true)
+            local h3 = ic("XMARK") .. "Отказы"
+            imgui.SetCursorPosX(math.max(8, (col3W - imgui.CalcTextSize(h3).x) * 0.5))
+            imgui.TextColored(C_BAD, h3)
+            imgui.Separator()
+            imgui.BeginChild("##int_reflist", imgui.ImVec2(0, -64), false)
+            for i, it in ipairs(ld.cfg.refusals or {}) do
+                local key = "r_" .. i
+                local isDone = SMART.intProgress[key] == true
+                local prefix = isDone and "✓ " or "  "
+                if imgui.Selectable(prefix .. (it.label or "") .. "##ir_" .. i, isDone, 0, imgui.ImVec2(-1, 24)) then
+                    runText(it.text, p)
+                    SMART.intProgress[key] = true
+                    SMART.addReportEvent("Собеседование", "Отказ: " .. (it.label or "причина"), st.canAct and st.nick or "")
+                end
+            end
+            imgui.EndChild()
+            imgui.Separator()
+            imgui.PushItemWidth(-1)
+            imgui.InputTextWithHint("##int_custref", "Своя причина отказа...", ld.customRefusalBuf, ffi.sizeof(ld.customRefusalBuf))
+            imgui.PopItemWidth()
+            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.56, 0.18, 0.22, 0.92))
+            imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.72, 0.22, 0.26, 1.00))
+            if imgui.Button(ic("XMARK") .. "Отказать##int_custref_go", imgui.ImVec2(-1, 26)) then
+                local rsn = ffi.string(ld.customRefusalBuf):gsub("^%s+", ""):gsub("%s+$", "")
+                if #rsn == 0 then rsn = "Не подходит по критериям" end
+                runText("К сожалению, вынужден{sex} вам отказать. Причина: " .. rsn .. ".\n/me вернул{sex} документы гражданину", p)
+                SMART.intProgress["r_custom"] = true
+                SMART.addReportEvent("Собеседование", "Отказ: " .. rsn, st.canAct and st.nick or "")
+                setString(ld.customRefusalBuf, "")
+            end
+            imgui.PopStyleColor(2)
+            imgui.EndChild()
+            imgui.PopStyleColor(1)
+        end
+        imgui.End()
+        imgui.PopStyleColor(2)
+        imgui.PopStyleVar(4)
+    end
+
+    -- Лидер Фаст-меню (Alt+L / /lfast)
+    function SMART.drawLeaderFastWindow()
+        local ld = SMART.leader
+        local st = getTargetStatus()
+        local sw, sh = getScreenResolution()
+        imgui.SetNextWindowPos(imgui.ImVec2(sw / 2, sh / 2), imgui.Cond.Appearing, imgui.ImVec2(0.5, 0.5))
+        imgui.SetNextWindowSize(imgui.ImVec2(370, 0), imgui.Cond.Always)
+        local rnd = math.min(14, settings.uiRounding or 10)
+        imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, rnd)
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(14, 12))
+        imgui.PushStyleColor(imgui.Col.Border, C_ACCENT)
+
+        if imgui.Begin("##ph_lfast", ld.fastOpen, imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoCollapse + imgui.WindowFlags.AlwaysAutoResize) then
+            imgui.SetWindowFontScale(settings.uiScale or 1.0)
+            pushFontBig()
+            imgui.TextColored(C_ACCENT_LT, ic("BADGE_SHERIFF") .. "Лидер Фаст-меню")
+            popFontBig()
+            imgui.SameLine(imgui.GetWindowWidth() - 34)
+            if imgui.SmallButton((icOnly("XMARK") ~= "" and icOnly("XMARK") or "X") .. "##lfclose") then
+                ld.fastOpen[0] = false
+            end
+            if st.canAct then
+                imgui.TextColored(C_OK, "● Цель: " .. st.nick .. " [" .. st.id .. "]")
+            else
+                imgui.TextColored(C_WARN, "● Цель не выбрана — наведи ПКМ или введи ID")
+            end
+            imgui.Separator()
+
+            imgui.PushItemWidth(74)
+            imgui.InputInt("Ранг##lfrnk", ld.rankBuf, 1, 1)
+            if ld.rankBuf[0] < 1 then ld.rankBuf[0] = 1 end
+            if ld.rankBuf[0] > 9 then ld.rankBuf[0] = 9 end
+            imgui.PopItemWidth()
+            imgui.SameLine(0, 8)
+            imgui.PushItemWidth(-1)
+            imgui.InputTextWithHint("##lfrsn", "Причина (fwarn/uninvite)...", ld.reasonBuf, ffi.sizeof(ld.reasonBuf))
+            imgui.PopItemWidth()
+            imgui.Separator()
+
+            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.16, 0.44, 0.78, 0.94))
+            if imgui.Button(ic("COMMENT") .. "Собеседование (3 колонки)", imgui.ImVec2(-1, 32)) then
+                ld.fastOpen[0] = false
+                SMART.openInterview()
+            end
+            imgui.PopStyleColor(1)
+            if imgui.Button(ic("ID_CARD") .. "Попросить документы", imgui.ImVec2(-1, 29)) then
+                local docIt = ld.cfg.main and ld.cfg.main[2]
+                if docIt then runText(docIt.text, { id = tostring(st.id), _expectedNick = st.nick }) end
+                ld.fastOpen[0] = false
+            end
+            if imgui.Button(ic("PLUS") .. "Пригласить (/invite)", imgui.ImVec2(-1, 29)) then SMART.runLeaderCmd("invite"); ld.fastOpen[0] = false end
+            if imgui.Button(ic("STAR") .. "Выдать ранг (/giverank)", imgui.ImVec2(-1, 29)) then SMART.runLeaderCmd("giverank"); ld.fastOpen[0] = false end
+            if imgui.Button(ic("TRIANGLE_EXCLAMATION") .. "Выдать выговор (/fwarn)", imgui.ImVec2(-1, 29)) then SMART.runLeaderCmd("fwarn"); ld.fastOpen[0] = false end
+            if imgui.Button(ic("CHECK") .. "Снять выговор (/unfwarn)", imgui.ImVec2(-1, 29)) then SMART.runLeaderCmd("unfwarn"); ld.fastOpen[0] = false end
+            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.56, 0.18, 0.22, 0.92))
+            if imgui.Button(ic("XMARK") .. "Уволить (/uninvite)", imgui.ImVec2(-1, 29)) then SMART.runLeaderCmd("uninvite"); ld.fastOpen[0] = false end
+            imgui.PopStyleColor(1)
+        end
+        imgui.End()
+        imgui.PopStyleColor(1)
+        imgui.PopStyleVar(2)
+    end
+end
+
+-- =====================================================================
 -- РЕДАКТОР ДЕЙСТВИЙ + ПЕРСОНАЛЬНЫЕ ГОРЯЧИЕ КЛАВИШИ + ЛОКАЛЬНЫЙ ТЕСТ
 -- =====================================================================
 local function loadEditor(i)
@@ -4985,7 +6962,7 @@ local function drawEditor()
         { "{hp}", "Твоё HP" }, { "{ap}", "Твоя броня" }, { "{time}", "Время" },
         { "{date}", "Дата" }, { "{unit}", "Юнит (ADAM-10)" }, { "{patrol_type}", "Тип патруля" },
         { "{partner}", "Напарник" }, { "{status}", "Статус патруля" }, { "{patrol_time}", "Время смены" },
-        { "{pause}", "Пауза 1.5с" }, { "{siren}", "Мигалки" },
+        { "{pause}", "Пошаговая пауза (Enter / кнопка)" }, { "{pause:Подсказка}", "Пауза с подсказкой шага" }, { "{siren}", "Мигалки" },
     }
     local rowW, curW = imgui.GetContentRegionAvail().x, 0
     for ti, tg in ipairs(tags) do
@@ -4994,7 +6971,13 @@ local function drawEditor()
         elseif curW > 0 then imgui.SameLine(0, 4) end
         curW = curW + bw + 4
         if imgui.SmallButton(tg[1] .. "##tg" .. ti) then
-            setString(ed.text, ffi.string(ed.text) .. tg[1])
+            local curT = ffi.string(ed.text)
+            if tg[1]:sub(1, 6) == "{pause" then
+                local sep = (#curT > 0 and curT:sub(-1) ~= "\n") and "\n" or ""
+                setString(ed.text, curT .. sep .. tg[1] .. "\n")
+            else
+                setString(ed.text, curT .. tg[1])
+            end
         end
         if imgui.IsItemHovered() then imgui.SetTooltip(tg[2]) end
     end
@@ -5063,6 +7046,16 @@ local function drawSettings()
             if imgui.RadioButtonBool("Мужской", settings.sex == "") then settings.sex = ""; save() end
             imgui.SameLine()
             if imgui.RadioButtonBool("Женский", settings.sex == "а") then settings.sex = "а"; save() end
+
+            imgui.Separator()
+            imgui.TextColored(C_ACCENT_LT, ic("BOLT") .. "Автозаполнение из /stats")
+            imgui.TextColored(C_DIM, "(Экспериментальная функция)")
+            if imgui.Button(ic("ARROWS_ROTATE") .. "Заполнить профиль из /stats##autofill_stats", imgui.ImVec2(-1, 28)) then
+                SMART.startStatsAutoFill()
+            end
+            if SMART.statsFill and #SMART.statsFill.lastMsg > 0 then
+                imgui.TextColored(C_OK, SMART.statsFill.lastMsg)
+            end
             imgui.EndChild()
 
             imgui.SameLine()
@@ -5432,6 +7425,9 @@ local function drawSettings()
             imgui.TextColored(C_ACCENT_LT, ic("BOLT") .. "Управление и модули")
             if imgui.Checkbox("Pie-меню на колёсико мыши (СКМ)", ui.pieMenu) then ch = true end
             if imgui.Checkbox("Перехват запросов розыска в /r (Alt+Y)", ui.radioIntercept) then ch = true end
+            if imgui.Checkbox("Умный штурман /r и /d (Экспериментальная функция)##navcb", SMART.report.uiNavAlert) then
+                settings.navAlert = SMART.report.uiNavAlert[0]; save()
+            end
             if imgui.Checkbox("HUD-таймер метки /z (10 мин)", ui.zTimerHud) then ch = true end
             if imgui.Checkbox("Хоткеи (Alt+} меню, Alt+Q быстрое)", ui.hotkeys) then ch = true end
             if imgui.Checkbox("Автовыбор ближайшего при открытии", ui.autoNearest) then ch = true end
@@ -5484,6 +7480,12 @@ local function drawSettings()
             SMART.drawMenuSettings()
             imgui.EndTabItem()
         end
+
+        -- ---------- 5. КОНФИГИ / ОБМЕН (LH5:... И .JSON) ----------
+        if imgui.BeginTabItem(ic("SHARE_NODES") .. "Конфиги / Обмен") then
+            SMART.drawConfigShare()
+            imgui.EndTabItem()
+        end
         imgui.EndTabBar()
     end
 end
@@ -5492,15 +7494,17 @@ end
 -- ГЛАВНОЕ ОКНО (С САЙДБАРОМ)
 -- =====================================================================
 local NAV_TABS = {
-    { id = 1, icon = "BOLT",          label = "Действия" },
-    { id = 2, icon = "GAVEL",         label = "Розыск (УК)" },
-    { id = 3, icon = "CAR",           label = "Штрафы (ПДД)" },
-    { id = 4, icon = "USERS",         label = "Игроки рядом" },
-    { id = 5, icon = "CLOCK",         label = "Патруль и /z" },
-    { id = 6, icon = "WALKIE_TALKIE", label = "Рация и /d" },
-    { id = 7, icon = "NOTE_STICKY",   label = "Справочник" },
-    { id = 8, icon = "PEN_TO_SQUARE", label = "Редактор" },
-    { id = 9, icon = "GEAR",          label = "Настройки" },
+    { id = 1,  icon = "BOLT",          label = "Действия" },
+    { id = 2,  icon = "GAVEL",         label = "Розыск (УК)" },
+    { id = 3,  icon = "CAR",           label = "Штрафы (ПДД)" },
+    { id = 4,  icon = "USERS",         label = "Игроки рядом" },
+    { id = 5,  icon = "CLOCK",         label = "Патруль и /z" },
+    { id = 6,  icon = "WALKIE_TALKIE", label = "Рация и /d" },
+    { id = 10, icon = "CLIPBOARD",     label = "Отчёты" },
+    { id = 11, icon = "BADGE_SHERIFF", label = "Лидер" },
+    { id = 7,  icon = "NOTE_STICKY",   label = "Справочник" },
+    { id = 8,  icon = "PEN_TO_SQUARE", label = "Редактор" },
+    { id = 9,  icon = "GEAR",          label = "Настройки" },
 }
 
 imgui.OnFrame(
@@ -5592,14 +7596,14 @@ imgui.OnFrame(
                     imgui.PushStyleColor(imgui.Col.ButtonHovered, C_BG_CARD_HV)
                 end
                 imgui.PushStyleVarVec2(imgui.StyleVar.ButtonTextAlign, imgui.ImVec2(0.05, 0.5))
-                if imgui.Button("  " .. ic(t.icon) .. t.label .. "##nav" .. t.id, imgui.ImVec2(-1, 31)) then
+                if imgui.Button("  " .. ic(t.icon) .. t.label .. "##nav" .. t.id, imgui.ImVec2(-1, 27)) then
                     activeTab = t.id
                 end
                 imgui.PopStyleVar(1)
                 imgui.PopStyleColor(2)
 
                 if active then
-                    dl:AddRectFilled(imgui.ImVec2(pos.x, pos.y + 5), imgui.ImVec2(pos.x + 3.5, pos.y + 26), imgui.GetColorU32Vec4(C_ACCENT), 2)
+                    dl:AddRectFilled(imgui.ImVec2(pos.x, pos.y + 4), imgui.ImVec2(pos.x + 3.5, pos.y + 23), imgui.GetColorU32Vec4(C_ACCENT), 2)
                 end
             end
 
@@ -5654,6 +7658,8 @@ imgui.OnFrame(
             elseif activeTab == 7 then drawCheatsheetAndNotes()
             elseif activeTab == 8 then drawEditor()
             elseif activeTab == 9 then drawSettings()
+            elseif activeTab == 10 then SMART.drawReports()
+            elseif activeTab == 11 then SMART.drawLeaderTab()
             end
 
             imgui.EndChild()
@@ -5971,9 +7977,9 @@ imgui.OnFrame(
     end
 )
 
--- Индикатор прогресса длинной отыгровки
+-- Индикатор прогресса длинной отыгровки (скрывается, когда активна интерактивная пауза {pause})
 imgui.OnFrame(
-    function() return isSampAvailable() and busy and rpTotal > 1 and not sampIsDialogActive() end,
+    function() return isSampAvailable() and busy and rpTotal > 1 and not SMART.stepPause.active and not sampIsDialogActive() end,
     function(player)
         player.HideCursor = not (menuOpen[0] or quickOpen[0]); player.LockPlayer = false
         local sw, sh = getScreenResolution()
@@ -5992,6 +7998,125 @@ imgui.OnFrame(
         end
         imgui.End()
         imgui.PopStyleColor(2); imgui.PopStyleVar(2)
+    end
+)
+
+-- Пошаговая пауза {pause} / {pause:Подсказка} (стиль Референса 1: нижняя тёмная капсула)
+imgui.OnFrame(
+    function() return isSampAvailable() and SMART.stepPause.active end,
+    function(player)
+        local anyCursor = menuOpen[0] or quickOpen[0] or SMART.leader.interviewOpen[0] or SMART.leader.fastOpen[0] or sampIsChatInputActive()
+        player.HideCursor = not anyCursor
+        player.LockPlayer = false
+        local sp = SMART.stepPause
+        local sw, sh = getScreenResolution()
+        local pillW = 390
+        imgui.SetNextWindowPos(imgui.ImVec2(sw / 2, sh - 54), imgui.Cond.Always, imgui.ImVec2(0.5, 1.0))
+        imgui.SetNextWindowSize(imgui.ImVec2(pillW, 0), imgui.Cond.Always)
+        imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, math.min(14, settings.uiRounding or 11))
+        imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 9)
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(12, 8))
+        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(settings.bgR, settings.bgG, settings.bgB, 0.92))
+        imgui.PushStyleColor(imgui.Col.Border, C_ACCENT)
+
+        local flags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.AlwaysAutoResize
+        if imgui.Begin("##ph_step_pause", nil, flags) then
+            imgui.SetWindowFontScale(settings.uiScale or 1.0)
+            local titleTxt = ic("BADGE_SHERIFF") .. "Luke's Helper — Пауза" .. ((sp.cmdName and #sp.cmdName > 0) and (" (/" .. sp.cmdName .. ")") or "")
+            local tw = imgui.CalcTextSize(titleTxt).x
+            imgui.SetCursorPosX(math.max(10, (pillW - tw) * 0.5))
+            imgui.TextColored(C_TEXT, titleTxt)
+
+            if sp.hint and #sp.hint > 0 then
+                local hw = imgui.CalcTextSize(sp.hint).x
+                imgui.SetCursorPosX(math.max(10, (pillW - math.min(pillW - 20, hw)) * 0.5))
+                imgui.TextColored(C_ACCENT_LT, sp.hint)
+            end
+
+            local bw = math.floor((pillW - 32) / 2)
+            local btnBlue = imgui.ImVec4(C_ACCENT.x * 0.44, C_ACCENT.y * 0.54, C_ACCENT.z * 0.72, 0.94)
+            local btnBlueHov = imgui.ImVec4(C_ACCENT.x * 0.62, C_ACCENT.y * 0.70, C_ACCENT.z * 0.90, 1.0)
+            imgui.PushStyleColor(imgui.Col.Button, btnBlue)
+            imgui.PushStyleColor(imgui.Col.ButtonHovered, btnBlueHov)
+            if imgui.Button("→ Продолжить [Enter]##sp_go", imgui.ImVec2(bw, 30)) then
+                SMART.resumeStepPause()
+            end
+            imgui.SameLine(0, 8)
+            if imgui.Button("✕ Завершить##sp_stop", imgui.ImVec2(bw, 30)) then
+                SMART.cancelStepPause()
+            end
+            imgui.PopStyleColor(2)
+        end
+        imgui.End()
+        imgui.PopStyleColor(2)
+        imgui.PopStyleVar(3)
+    end
+)
+
+-- Умный штурман (/r и /d вызов подкрепления, автоскрытие через 25 сек)
+imgui.OnFrame(
+    function()
+        if not isSampAvailable() or not SMART.nav.active then return false end
+        if (os.clock() - (SMART.nav.t or 0)) > (SMART.nav.dur or 25.0) then
+            SMART.nav.active = false
+            return false
+        end
+        return true
+    end,
+    function(player)
+        local anyCursor = menuOpen[0] or quickOpen[0] or SMART.leader.interviewOpen[0] or SMART.leader.fastOpen[0] or sampIsChatInputActive()
+        player.HideCursor = not anyCursor
+        player.LockPlayer = false
+        local nv = SMART.nav
+        local sw, sh = getScreenResolution()
+        local rem = math.max(0, math.ceil((nv.dur or 25) - (os.clock() - (nv.t or 0))))
+
+        imgui.SetNextWindowPos(imgui.ImVec2(sw - 22, 24), imgui.Cond.Always, imgui.ImVec2(1.0, 0.0))
+        imgui.SetNextWindowSize(imgui.ImVec2(360, 0), imgui.Cond.Always)
+        imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, math.min(14, settings.uiRounding or 10))
+        imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, imgui.ImVec2(12, 9))
+        imgui.PushStyleColor(imgui.Col.WindowBg, imgui.ImVec4(settings.bgR, settings.bgG, settings.bgB, 0.94))
+        imgui.PushStyleColor(imgui.Col.Border, C_WARN)
+
+        local flags = imgui.WindowFlags.NoDecoration + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoFocusOnAppearing + imgui.WindowFlags.AlwaysAutoResize
+        if imgui.Begin("##ph_nav_alert", nil, flags) then
+            imgui.SetWindowFontScale(settings.uiScale or 1.0)
+            local who = (nv.id >= 0) and (nv.nick .. " [" .. nv.id .. "]") or nv.nick
+            imgui.TextColored(C_WARN, ic("BELL") .. "Вызов " .. (nv.channel or "/r") .. " • " .. who)
+            imgui.SameLine(360 - 76)
+            imgui.TextColored(C_DIM, string.format("(Эксп.) %dс", rem))
+            imgui.TextWrapped(nv.text or "")
+            imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.50, 0.34, 0.95))
+            if imgui.Button(ic("LOCATION_DOT") .. "Принять + /pfind##nav_ok", imgui.ImVec2(282, 26)) then
+                SMART.acceptNavBackup()
+            end
+            imgui.PopStyleColor(1)
+            imgui.SameLine(0, 6)
+            if imgui.Button("✕##nav_no", imgui.ImVec2(48, 26)) then
+                nv.active = false
+            end
+        end
+        imgui.End()
+        imgui.PopStyleColor(2)
+        imgui.PopStyleVar(2)
+    end
+)
+
+-- 3-колоночное окно Собеседования (Лидер / Зам)
+imgui.OnFrame(
+    function() return SMART.leader.interviewOpen[0] and SMART.isLeaderRank() end,
+    function(player)
+        player.HideCursor = false
+        SMART.drawInterviewWindow()
+    end
+)
+
+-- Лидер Фаст-меню (Alt+L / /lfast)
+imgui.OnFrame(
+    function() return SMART.leader.fastOpen[0] and SMART.isLeaderRank() end,
+    function(player)
+        player.HideCursor = false
+        SMART.drawLeaderFastWindow()
     end
 )
 
@@ -6117,10 +8242,24 @@ imgui.OnFrame(
 )
 
 -- =====================================================================
--- ПЕРЕХВАТ КЛАВИШ ДЛЯ ЗАПИСИ ХОТКЕЯ В РЕДАКТОРЕ
+-- ПЕРЕХВАТ КЛАВИШ ДЛЯ ЗАПИСИ ХОТКЕЯ В РЕДАКТОРЕ И ПОШАГОВОЙ ПАУЗЫ
 -- =====================================================================
 addEventHandler("onWindowMessage", function(msg, wparam, lparam)
-    if ed.capturingKey and menuOpen[0] and msg == 0x0100 then
+    if msg ~= 0x0100 then return end
+    -- Запись хоткея для скриншота в Отчётах
+    if SMART.report and SMART.report.capturingKey and menuOpen[0] then
+        if wparam == 0x10 or wparam == 0x11 or wparam == 0x12 then return end
+        consumeWindowMessage(true, true)
+        if wparam ~= 0x1B then
+            settings.screenHotkeyVk = wparam
+            save()
+            notify("Хоткей скриншота", "Назначена клавиша: " .. (VK_NAMES[wparam] or ("VK" .. wparam)), "ok", 2.5)
+        end
+        SMART.report.capturingKey = false
+        return
+    end
+    -- Запись хоткея в Редакторе
+    if ed.capturingKey and menuOpen[0] then
         -- Игнорируем одиночные модификаторы Shift/Ctrl/Alt
         if wparam == 0x10 or wparam == 0x11 or wparam == 0x12 then return end
         consumeWindowMessage(true, true)
@@ -6135,6 +8274,14 @@ addEventHandler("onWindowMessage", function(msg, wparam, lparam)
             key   = wparam
         }
         ed.capturingKey = false
+        return
+    end
+    -- Продолжение пошаговой отыгровки {pause} по Enter (вне чата и диалогов)
+    if wparam == 0x0D and SMART.stepPause and SMART.stepPause.active
+        and not sampIsChatInputActive() and not sampIsDialogActive()
+        and (os.clock() - (SMART.stepPause.openedAt or 0)) > 0.25 then
+        consumeWindowMessage(true, true)
+        SMART.resumeStepPause()
     end
 end)
 
@@ -6153,20 +8300,20 @@ end
 
 function main()
     while not isSampAvailable() do wait(100) end
-    load()
-    BG.ensureDir()
-    BG.scan()
-    syncUi()
-    applyTheme()
-    loadVehicles()
-    registerCommands()
+    pcall(load)
+    pcall(BG.ensureDir)
+    pcall(BG.scan)
+    pcall(syncUi)
+    pcall(applyTheme)
+    pcall(loadVehicles)
+    pcall(registerCommands)
 
     sampRegisterChatCommand("pol", function(arg)
         local id = tonumber(arg)
         if menuOpen[0] and not id then menuOpen[0] = false else openMenu(id) end
     end)
     sampRegisterChatCommand("phstop", function()
-        cancelFlag = true
+        SMART.cancelStepPause()
         notify("Отыгровка остановлена", "Текущая очередь очищена", "info", 2.5)
     end)
     sampRegisterChatCommand("ctime", function()
@@ -6184,103 +8331,139 @@ function main()
     sampRegisterChatCommand("afind", function(arg)
         SMART.toggleAutoFind(tonumber(arg))
     end)
+    sampRegisterChatCommand("lfast", function(arg)
+        if SMART.leader.fastOpen[0] and not tonumber(arg) then
+            SMART.leader.fastOpen[0] = false
+        else
+            SMART.openLeaderFast(tonumber(arg))
+        end
+    end)
+    sampRegisterChatCommand("interview", function(arg)
+        SMART.openInterview(tonumber(arg))
+    end)
+    sampRegisterChatCommand("sobes", function(arg)
+        SMART.openInterview(tonumber(arg))
+    end)
+    sampRegisterChatCommand("reports", function()
+        activeTab = 10; menuOpen[0] = true
+    end)
 
-    chat("v4.6 загружен. Меню: {4DA6FF}Alt+}{FFFFFF} или {4DA6FF}/pol")
+    chat("v5.0 загружен. Меню: {4DA6FF}Alt+}{FFFFFF} или {4DA6FF}/pol{FFFFFF} | Лидер: {4DA6FF}Alt+L")
 
     local WEAPON_NAMES = {
         [3]  = "дубинку", [22] = "пистолет", [23] = "тайзер", [24] = "пистолет Desert Eagle",
         [25] = "дробовик", [27] = "боевой дробовик", [29] = "пистолет-пулемёт MP5",
         [30] = "автомат АК-47", [31] = "карабин M4", [33] = "винтовку", [34] = "снайперскую винтовку",
     }
-    local lastWeapon = getCurrentCharWeapon(PLAYER_PED)
+    local lastWeapon = PLAYER_PED and getCurrentCharWeapon(PLAYER_PED) or 0
     local lastWeaponRp = 0
+    local lastSlowTick = 0
+    local lastAimTick = 0
+    local lastGradTick = 0
 
     while true do
         wait(0)
         if SMART.deferOpenMenu then SMART.deferOpenMenu = false; menuOpen[0] = true end
         local now = os.clock()
 
-        -- Плавный градиент на HUD-элементах, даже когда главное меню закрыто
+        -- Плавный градиент на HUD-элементах (троттлинг ~30Hz для оптимизации)
         if (settings.gradMode or 0) > 0 and not menuOpen[0] and not quickOpen[0]
-            and (settings.patrolHud or settings.aimHud or settings.aimMarker or #zTimers > 0) then
+            and (settings.patrolHud or settings.aimHud or settings.aimMarker or #zTimers > 0)
+            and (now - lastGradTick) >= 0.033 then
+            lastGradTick = now
             updateAnimatedAccent(now)
         end
 
-        -- Мониторинг выбранной цели в реальном времени (резкий выход / подмена ID)
-        if targetLock.wasOnline and targetLock.id >= 0 and not targetLock.leftAlerted then
-            if not sampIsPlayerConnected(targetLock.id) then
-                targetLock.leftAlerted = true
-                notify("ЦЕЛЬ ВЫШЛА ИЗ ИГРЫ!", targetLock.nick .. " [" .. targetLock.id .. "] оффнулся — выдача розыска и штрафа заблокирована", "alert", 6.0)
-            elseif targetLock.nick ~= "" and playerName(targetLock.id) ~= targetLock.nick then
-                targetLock.leftAlerted = true
-                notify("ПОДМЕНА ID ЦЕЛИ!", targetLock.nick .. " вышел, ID [" .. targetLock.id .. "] занял " .. playerName(targetLock.id) .. "!", "alert", 7.0)
-            end
-        end
+        -- Фоновые проверки (троттлинг 10Hz — бережёт FPS и не спамит SAMP API)
+        if (now - lastSlowTick) >= 0.10 then
+            lastSlowTick = now
 
-        -- Очистка старых тостов
-        for i = #toasts, 1, -1 do
-            if (now - toasts[i].t) >= toasts[i].dur then table.remove(toasts, i) end
-        end
-
-        -- Обновление /z таймеров
-        for i = #zTimers, 1, -1 do
-            local z = zTimers[i]
-            local rem = z.endTime - now
-            if rem <= 0 then
-                notify("Метка /z истекла", z.nick .. " [" .. z.id .. "] больше не под /z!", "alert", 5.0)
-                table.remove(zTimers, i)
-            elseif rem <= 60 and not z.warned then
-                z.warned = true
-                notify("Метка /z скоро спадёт!", z.nick .. " [" .. z.id .. "] — осталась 1 минута", "warn", 5.0)
-            end
-        end
-
-        -- RP-отыгровка оружия (доставание и убирание, кулдаун 3 сек)
-        if settings.rpGun and settings.rp and not busy and not sampIsChatInputActive() and not sampIsDialogActive() then
-            local curW = getCurrentCharWeapon(PLAYER_PED)
-            if curW ~= lastWeapon then
-                local prevName = WEAPON_NAMES[lastWeapon]
-                local curName  = WEAPON_NAMES[curW]
-                lastWeapon = curW
-                if (now - lastWeaponRp) >= 3.0 then
-                    if curName then
-                        lastWeaponRp = now
-                        sampSendChat(u8:decode("/me достал" .. settings.sex .. " " .. curName .. " с тактического пояса"))
-                    elseif curW == 0 and prevName then
-                        lastWeaponRp = now
-                        sampSendChat(u8:decode("/me убрал" .. settings.sex .. " " .. prevName .. " обратно на тактический пояс"))
-                    end
+            -- Мониторинг выбранной цели в реальном времени (резкий выход / подмена ID)
+            if targetLock.wasOnline and targetLock.id >= 0 and not targetLock.leftAlerted then
+                if not sampIsPlayerConnected(targetLock.id) then
+                    targetLock.leftAlerted = true
+                    notify("ЦЕЛЬ ВЫШЛА ИЗ ИГРЫ!", targetLock.nick .. " [" .. targetLock.id .. "] оффнулся — выдача розыска и штрафа заблокирована", "alert", 6.0)
+                elseif targetLock.nick ~= "" and playerName(targetLock.id) ~= targetLock.nick then
+                    targetLock.leftAlerted = true
+                    notify("ПОДМЕНА ID ЦЕЛИ!", targetLock.nick .. " вышел, ID [" .. targetLock.id .. "] занял " .. playerName(targetLock.id) .. "!", "alert", 7.0)
                 end
             end
-        else
-            lastWeapon = getCurrentCharWeapon(PLAYER_PED)
-        end
 
-        -- Тик таймера патруля + напоминание о докладе + режим погони + Auto-Sport + Auto-Find
-        SMART.tickPursuit(now)
-        SMART.tickAutoSport(now)
-        SMART.tickAutoFind(now)
-        if patrol.running then
-            patrol.elapsed = patrol.elapsed + (now - patrol.lastTick)
-            local stepSec = math.max(60, (settings.patrolRemindMin or 10) * 60)
-            local stepIdx = math.floor(patrol.elapsed / stepSec)
-            if settings.patrolRemind and stepIdx > patrol.lastRemindMin then
-                patrol.lastRemindMin = stepIdx
-                notify("Доклад патруля " .. patrolUnitTag() .. " (" .. (stepIdx * (settings.patrolRemindMin or 10)) .. " мин)", "Пора сделать доклад в /r и /ctime для отчёта!", "info", 7.0)
+            -- Очистка старых тостов
+            for i = #toasts, 1, -1 do
+                if (now - toasts[i].t) >= toasts[i].dur then table.remove(toasts, i) end
             end
+
+            -- Обновление /z таймеров
+            for i = #zTimers, 1, -1 do
+                local z = zTimers[i]
+                local rem = z.endTime - now
+                if rem <= 0 then
+                    notify("Метка /z истекла", z.nick .. " [" .. z.id .. "] больше не под /z!", "alert", 5.0)
+                    table.remove(zTimers, i)
+                elseif rem <= 60 and not z.warned then
+                    z.warned = true
+                    notify("Метка /z скоро спадёт!", z.nick .. " [" .. z.id .. "] — осталась 1 минута", "warn", 5.0)
+                end
+            end
+
+            -- RP-отыгровка оружия (доставание и убирание, кулдаун 3 сек)
+            if PLAYER_PED and settings.rpGun and settings.rp and not busy and not sampIsChatInputActive() and not sampIsDialogActive() then
+                local curW = getCurrentCharWeapon(PLAYER_PED)
+                if curW ~= lastWeapon then
+                    local prevName = WEAPON_NAMES[lastWeapon]
+                    local curName  = WEAPON_NAMES[curW]
+                    lastWeapon = curW
+                    if (now - lastWeaponRp) >= 3.0 then
+                        if curName then
+                            lastWeaponRp = now
+                            pcall(sampSendChat, u8:decode("/me достал" .. settings.sex .. " " .. curName .. " с тактического пояса"))
+                        elseif curW == 0 and prevName then
+                            lastWeaponRp = now
+                            pcall(sampSendChat, u8:decode("/me убрал" .. settings.sex .. " " .. prevName .. " обратно на тактический пояс"))
+                        end
+                    end
+                end
+            elseif PLAYER_PED then
+                lastWeapon = getCurrentCharWeapon(PLAYER_PED)
+            end
+
+            -- Тик таймера патруля + погоня + Auto-Sport + Auto-Find + загрузки скринов
+            pcall(SMART.tickPursuit, now)
+            pcall(SMART.tickAutoSport, now)
+            pcall(SMART.tickAutoFind, now)
+            pcall(SMART.pollUploads, now)
+            if patrol.running then
+                patrol.elapsed = patrol.elapsed + (now - patrol.lastTick)
+                local stepSec = math.max(60, (settings.patrolRemindMin or 10) * 60)
+                local stepIdx = math.floor(patrol.elapsed / stepSec)
+                if settings.patrolRemind and stepIdx > patrol.lastRemindMin then
+                    patrol.lastRemindMin = stepIdx
+                    notify("Доклад патруля " .. patrolUnitTag() .. " (" .. (stepIdx * (settings.patrolRemindMin or 10)) .. " мин)", "Пора сделать доклад в /r и /ctime для отчёта!", "info", 7.0)
+                end
+            end
+            patrol.lastTick = now
         end
-        patrol.lastTick = now
 
         -- Стоп всех отыгровок по Ctrl + Alt
         if busy and isKeyDown(0x11) and isKeyDown(0x12) and not cancelFlag then
-            cancelFlag = true
+            SMART.cancelStepPause()
             notify("Отыгровка остановлена", "Сработала отмена по Ctrl+Alt", "info", 2.5)
         end
 
+        -- Продолжение пошаговой паузы {pause} по Enter (резервный поллинг, если окно не перехватило WM)
+        if SMART.stepPause.active and not sampIsChatInputActive() and not sampIsDialogActive()
+            and (now - (SMART.stepPause.openedAt or 0)) > 0.25 and wasKeyPressed(0x0D) then
+            SMART.resumeStepPause()
+        end
+
         -- Закрытие окон по Esc и выбор 1-9 в быстром меню
-        if not ed.capturingKey and (quickOpen[0] or menuOpen[0]) and wasKeyPressed(0x1B) then
+        local anyModal = quickOpen[0] or menuOpen[0] or SMART.leader.interviewOpen[0] or SMART.leader.fastOpen[0]
+        if not ed.capturingKey and not SMART.report.capturingKey and anyModal and wasKeyPressed(0x1B) then
             quickOpen[0] = false
             menuOpen[0] = false
+            SMART.leader.interviewOpen[0] = false
+            SMART.leader.fastOpen[0] = false
         elseif quickOpen[0] then
             for k = 1, 9 do
                 if wasKeyPressed(0x30 + k) then
@@ -6300,23 +8483,33 @@ function main()
             end
         end
 
-        -- Режим наводки ПКМ
+        -- Режим наводки ПКМ (троттлинг ~30Hz)
         if settings.aimMode and isKeyDown(0x02) and not sampIsChatInputActive() and not sampIsDialogActive()
-            and not menuOpen[0] and not quickOpen[0] then
-            local pid, dist, sx, sy = detectAimedPlayer()
-            if pid >= 0 then
-                aimState.id, aimState.active, aimState.lastTime = pid, true, now
-                aimState.dist, aimState.screenX, aimState.screenY = dist, sx, sy
-                setTarget(pid)
-            else
-                aimState.active = false
+            and not menuOpen[0] and not quickOpen[0] and not SMART.leader.interviewOpen[0] and not SMART.leader.fastOpen[0] then
+            if (now - lastAimTick) >= 0.033 then
+                lastAimTick = now
+                local okA, pid, dist, sx, sy = pcall(detectAimedPlayer)
+                if okA and pid and pid >= 0 then
+                    aimState.id, aimState.active, aimState.lastTime = pid, true, now
+                    aimState.dist, aimState.screenX, aimState.screenY = dist, sx, sy
+                    setTarget(pid)
+                else
+                    aimState.active = false
+                end
             end
         else
             aimState.active = false
         end
 
         -- Системные и пользовательские горячие клавиши (вне чата и диалогов)
-        if not sampIsChatInputActive() and not sampIsDialogActive() and not ed.capturingKey then
+        if not sampIsChatInputActive() and not sampIsDialogActive() and not ed.capturingKey and not SMART.report.capturingKey then
+            -- Хоткей скриншота для отчёта (по умолчанию F9)
+            if settings.screenHotkeyEnabled ~= false and (settings.screenHotkeyVk or 0x78) > 0
+                and not isKeyDown(0x12) and not isKeyDown(0x11)
+                and wasKeyPressed(settings.screenHotkeyVk or 0x78) then
+                SMART.captureReportScreen()
+            end
+
             if settings.hotkeys and isKeyDown(0x12) then
                 if wasKeyPressed(0xDD) then -- Alt + }
                     if menuOpen[0] then menuOpen[0] = false else openMenu() end
@@ -6330,6 +8523,17 @@ function main()
                             setTarget(nearestPlayer(8))
                         end
                         quickOpen[0] = true
+                    end
+                elseif wasKeyPressed(0x4C) then -- Alt + L : Лидер Фаст-меню (9-10 ранг)
+                    if SMART.leader.fastOpen[0] then
+                        SMART.leader.fastOpen[0] = false
+                    else
+                        if SMART.requireLeaderRank() then
+                            if aimState.id >= 0 and (now - aimState.lastTime) <= settings.aimHoldSec and sampIsPlayerConnected(aimState.id) then
+                                setTarget(aimState.id)
+                            end
+                            SMART.openLeaderFast()
+                        end
                     end
                 elseif wasKeyPressed(0x59) and radioReq and (now - radioReq.t) <= 30 then -- Alt + Y : выдать розыск по запросу из /r
                     local req = radioReq
@@ -6348,7 +8552,7 @@ function main()
             end
 
             -- Персональные хоткеи действий из Редактора
-            if not menuOpen[0] and not quickOpen[0] then
+            if not menuOpen[0] and not quickOpen[0] and not SMART.leader.interviewOpen[0] and not SMART.leader.fastOpen[0] then
                 for _, a in ipairs(actions) do
                     local hk = a.hotkey
                     if hk and hk.key and hk.key ~= 0 and wasKeyPressed(hk.key) then
