@@ -508,7 +508,7 @@ local settings = {
     server = "auto", sex = "", ruName = "", rank = "Сотрудник", rankNum = 0, tag = "ЛСПД", callsign = "Офицер",
     aimMode = false, aimHud = false, aimMarker = true, aimMaxDist = 20, aimHoldSec = 6, aimHudPos = 2,
     touchTarget = true, touchHoldSec = 0.50, targetFastPill = true, targetPillX = 0.72, targetPillY = 0.72,
-    screenBtnsEnabled = true,
+    screenBtnsEnabled = true, scrollMode = 1,
     patrolHud = false, patrolRemind = true, patrolRemindMin = 10,
     patrolType = "LINCOLN", patrolUnitNum = "10", patrolPartner = "", patrolStatus = "CODE 4",
     patrolAutoReport = false, patrolHudZone = true, patrolHudStats = true, patrolHudPartner = true, patrolHudTarget = true,
@@ -875,6 +875,7 @@ local ui = {
     touchHoldSec      = imgui.new.float(0.50),
     targetFastPill    = imgui.new.bool(true),
     screenBtnsEnabled = imgui.new.bool(true),
+    scrollMode        = imgui.new.int(1),
     autoSport         = imgui.new.bool(true),
     autoFindSec       = imgui.new.int(7),
     autoFindPauseNear = imgui.new.bool(true),
@@ -1237,6 +1238,7 @@ local function syncUi()
     ui.touchHoldSec[0] = settings.touchHoldSec or 0.50
     ui.targetFastPill[0] = settings.targetFastPill ~= false
     ui.screenBtnsEnabled[0] = settings.screenBtnsEnabled ~= false
+    ui.scrollMode[0] = (settings.scrollMode == 2) and 2 or 1
     ui.autoSport[0] = settings.autoSport
     ui.autoFindSec[0] = settings.autoFindSec or 7
     ui.autoFindPauseNear[0] = settings.autoFindPauseNear ~= false
@@ -4842,6 +4844,10 @@ do
     SMART.tsHandledFrame = -1
     SMART.tsArrowDir = 0
     SMART.tsQuickDir = 0
+    SMART.tsSideDir = 0
+    SMART.tsPageCur, SMART.tsPageTot = 1, 1
+    SMART.tsQuickCur, SMART.tsQuickTot = 1, 1
+    SMART.tsPageFrame = -1
 
     function SMART.touchScroll(key, isQuick, isSidebar)
         if not imgui.GetScrollMaxY or not imgui.GetScrollY or not imgui.SetScrollY then return end
@@ -4850,23 +4856,47 @@ do
         local curY = imgui.GetScrollY() or 0
         local winH = imgui.GetWindowHeight and imgui.GetWindowHeight() or 260
         local S = mobScale()
+        local mode = (settings.scrollMode == 2) and 2 or 1
 
-        -- 1. Обработка кнопок стрелок вверх / вниз из шапки окна
-        if isQuick then
-            if (SMART.tsQuickDir or 0) ~= 0 then
-                local step = math.max(90, math.floor(winH * 0.65))
-                imgui.SetScrollY(math.max(0, math.min(maxY, curY + SMART.tsQuickDir * step)))
-                SMART.tsQuickDir = 0
-                return
+        -- РЕЖИМ 2: СТРАНИЦЫ НА СТРЕЛОЧКИ (свайпы отключены, чёткое постраничное листание)
+        if mode == 2 then
+            local pageStep = math.max(110, math.floor(winH * 0.85))
+            local totPages = math.max(1, math.floor(maxY / pageStep) + 1)
+            local curPage  = math.max(1, math.min(totPages, math.floor(curY / pageStep + 0.5) + 1))
+
+            if isQuick then
+                SMART.tsQuickCur, SMART.tsQuickTot = curPage, totPages
+                if (SMART.tsQuickDir or 0) ~= 0 then
+                    local nextP = math.max(1, math.min(totPages, curPage + SMART.tsQuickDir))
+                    local targetY = (nextP >= totPages) and maxY or math.min(maxY, (nextP - 1) * pageStep)
+                    imgui.SetScrollY(targetY)
+                    SMART.tsQuickCur = nextP
+                    SMART.tsQuickDir = 0
+                end
+            elseif isSidebar then
+                if (SMART.tsSideDir or 0) ~= 0 then
+                    local nextP = math.max(1, math.min(totPages, curPage + SMART.tsSideDir))
+                    local targetY = (nextP >= totPages) and maxY or math.min(maxY, (nextP - 1) * pageStep)
+                    imgui.SetScrollY(targetY)
+                    SMART.tsSideDir = 0
+                end
+            else
+                if SMART.tsPageFrame ~= SMART.tsFrame then
+                    SMART.tsPageFrame = SMART.tsFrame
+                    SMART.tsPageCur, SMART.tsPageTot = curPage, totPages
+                end
+                if (SMART.tsArrowDir or 0) ~= 0 then
+                    local nextP = math.max(1, math.min(totPages, curPage + SMART.tsArrowDir))
+                    local targetY = (nextP >= totPages) and maxY or math.min(maxY, (nextP - 1) * pageStep)
+                    imgui.SetScrollY(targetY)
+                    SMART.tsPageCur = nextP
+                    SMART.tsArrowDir = 0
+                end
             end
-        elseif not isSidebar and (SMART.tsArrowDir or 0) ~= 0 then
-            local step = math.max(95, math.floor(winH * 0.65))
-            imgui.SetScrollY(math.max(0, math.min(maxY, curY + SMART.tsArrowDir * step)))
-            SMART.tsArrowDir = 0
             return
         end
 
-        -- 2. Плавный свайп пальцем с инерцией (только самый вложенный скролл-блок под пальцем)
+        -- РЕЖИМ 1: ПЛАВНЫЙ СВАЙП ПАЛЬЦЕМ С ИНЕРЦИЕЙ (только самый вложенный блок под пальцем)
         local io = imgui.GetIO and imgui.GetIO() or nil
         if not io or io.WantTextInput then return end
         local st = SMART.tsStates[key]
@@ -4909,7 +4939,6 @@ do
                         st.vel = -dy
                         st.lastY = my
                     elseif adx >= math.max(14, 16 * S) and adx > ady * 1.25 then
-                        -- Горизонтальное движение (слайдер) — не перехватываем
                         st.armed = false
                     end
                 end
@@ -7262,6 +7291,15 @@ local function drawSettings()
             if imgui.SliderInt("Дистанция захвата (м)", ui.aimMaxDist, 5, 25) then ch = true end
 
             imgui.Separator()
+            imgui.TextColored(C_ACCENT_LT, ic("SLIDERS") .. "Перелистывание списков (Mobile)")
+            if imgui.RadioButtonIntPtr("Свайпы пальцем##scm1", ui.scrollMode, 1) then
+                settings.scrollMode = 1; save()
+            end
+            imgui.SameLine(0, 10)
+            if imgui.RadioButtonIntPtr("Страницы (стрелки)##scm2", ui.scrollMode, 2) then
+                settings.scrollMode = 2; save()
+            end
+            imgui.Separator()
             imgui.TextColored(C_ACCENT_LT, ic("BOLT") .. "Плавающий тач-док")
             if imgui.Checkbox("Показать минимальный тач-док (PH / Q / Pie)", ui.dockEnabled) then ch = true end
             if imgui.Checkbox("Кнопка Pie-меню на доке", ui.dockPieBtn) then ch = true end
@@ -7620,19 +7658,26 @@ imgui.OnFrame(
 
             local updAvail = (SMART.UPD.state == "available")
             local hBtnH = math.max(24, math.floor(26 * S))
+            local isPageMode = (settings.scrollMode == 2)
             local scrW  = math.floor(32 * S)
+            local pgTxt = string.format("%d/%d", SMART.tsPageCur or 1, SMART.tsPageTot or 1)
+            local pgW   = isPageMode and (scrW * 2 + math.floor(42 * S) + 16) or 0
             local updW  = updAvail and math.floor(118 * S) or math.floor(34 * S)
             local clsW  = math.floor(34 * S)
-            local rightGrpW = scrW * 2 + updW + clsW + 30
+            local rightGrpW = pgW + updW + clsW + 22
             imgui.SetCursorPos(imgui.ImVec2(math.max(160, winSz.x - rightGrpW), math.floor((hdrH - hBtnH) / 2)))
-            if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##m_scrup", imgui.ImVec2(scrW, hBtnH)) then
-                SMART.tsArrowDir = -1
+            if isPageMode then
+                if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##m_scrup", imgui.ImVec2(scrW, hBtnH)) then
+                    SMART.tsArrowDir = -1
+                end
+                imgui.SameLine(0, 4)
+                imgui.TextColored(C_DIM, pgTxt)
+                imgui.SameLine(0, 4)
+                if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##m_scrdn", imgui.ImVec2(scrW, hBtnH)) then
+                    SMART.tsArrowDir = 1
+                end
+                imgui.SameLine(0, 8)
             end
-            imgui.SameLine(0, 4)
-            if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##m_scrdn", imgui.ImVec2(scrW, hBtnH)) then
-                SMART.tsArrowDir = 1
-            end
-            imgui.SameLine(0, 8)
             if updAvail then imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.56, 0.34, 0.95)) end
             local updBtnLbl = updAvail
                 and (ic("DOWNLOAD") .. "v" .. tostring(SMART.UPD.remoteVer) .. "##sbupd")
@@ -7694,6 +7739,17 @@ imgui.OnFrame(
                     cancelFlag = true
                 end
                 imgui.PopStyleColor(1)
+            end
+
+            if settings.scrollMode == 2 then
+                local sbW = (imgui.GetContentRegionAvail().x - 6) / 2
+                if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##sb_up", imgui.ImVec2(sbW, math.max(26, math.floor(26 * S)))) then
+                    SMART.tsSideDir = -1
+                end
+                imgui.SameLine(0, 6)
+                if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##sb_dn", imgui.ImVec2(sbW, math.max(26, math.floor(26 * S)))) then
+                    SMART.tsSideDir = 1
+                end
             end
 
             SMART.touchScroll("##ph_sidebar", false, true)
@@ -7787,15 +7843,22 @@ imgui.OnFrame(
 
             local qScrW = math.floor(32 * S)
             local qBtnH = math.floor(28 * S)
-            imgui.SameLine(math.max(120, imgui.GetWindowWidth() - qScrW * 3 - 26))
-            if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##q_scrup", imgui.ImVec2(qScrW, qBtnH)) then
-                SMART.tsQuickDir = -1
+            local isQPage = (settings.scrollMode == 2)
+            local qPgTxt = string.format("%d/%d", SMART.tsQuickCur or 1, SMART.tsQuickTot or 1)
+            local qRightW = isQPage and (qScrW * 3 + math.floor(42 * S) + 28) or (qScrW + 12)
+            imgui.SameLine(math.max(120, imgui.GetWindowWidth() - qRightW))
+            if isQPage then
+                if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##q_scrup", imgui.ImVec2(qScrW, qBtnH)) then
+                    SMART.tsQuickDir = -1
+                end
+                imgui.SameLine(0, 4)
+                imgui.TextColored(C_DIM, qPgTxt)
+                imgui.SameLine(0, 4)
+                if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##q_scrdn", imgui.ImVec2(qScrW, qBtnH)) then
+                    SMART.tsQuickDir = 1
+                end
+                imgui.SameLine(0, 6)
             end
-            imgui.SameLine(0, 4)
-            if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##q_scrdn", imgui.ImVec2(qScrW, qBtnH)) then
-                SMART.tsQuickDir = 1
-            end
-            imgui.SameLine(0, 6)
             if imgui.Button("X##qclose", imgui.ImVec2(qScrW, qBtnH)) then
                 quickOpen[0] = false
             end
