@@ -3880,7 +3880,7 @@ imgui.OnInitialize(function()
             st.FrameRounding = 8
             st.GrabRounding = 7
             st.ScrollbarRounding = 8
-            st.ScrollbarSize = 18
+            st.ScrollbarSize = 22
             st.ItemSpacing = imgui.ImVec2(8, 8)
             st.FramePadding = imgui.ImVec2(10, 7)
             st.TouchExtraPadding = imgui.ImVec2(4, 4)
@@ -4832,6 +4832,101 @@ local function drawProgressBar(dl, pMin, pMax, frac, fillCol, bgCol)
     end
 end
 
+
+-- =====================================================================
+-- МОБИЛЬНЫЙ СВАЙП-СКРОЛЛ (С ИНЕРЦИЕЙ) + КНОПКИ СТРЕЛОК ВВЕРХ / ВНИЗ
+-- =====================================================================
+do
+    SMART.tsStates = SMART.tsStates or {}
+    SMART.tsFrame = 0
+    SMART.tsHandledFrame = -1
+    SMART.tsArrowDir = 0
+    SMART.tsQuickDir = 0
+
+    function SMART.touchScroll(key, isQuick, isSidebar)
+        if not imgui.GetScrollMaxY or not imgui.GetScrollY or not imgui.SetScrollY then return end
+        local maxY = imgui.GetScrollMaxY() or 0
+        if maxY <= 2 then return end
+        local curY = imgui.GetScrollY() or 0
+        local winH = imgui.GetWindowHeight and imgui.GetWindowHeight() or 260
+        local S = mobScale()
+
+        -- 1. Обработка кнопок стрелок вверх / вниз из шапки окна
+        if isQuick then
+            if (SMART.tsQuickDir or 0) ~= 0 then
+                local step = math.max(90, math.floor(winH * 0.65))
+                imgui.SetScrollY(math.max(0, math.min(maxY, curY + SMART.tsQuickDir * step)))
+                SMART.tsQuickDir = 0
+                return
+            end
+        elseif not isSidebar and (SMART.tsArrowDir or 0) ~= 0 then
+            local step = math.max(95, math.floor(winH * 0.65))
+            imgui.SetScrollY(math.max(0, math.min(maxY, curY + SMART.tsArrowDir * step)))
+            SMART.tsArrowDir = 0
+            return
+        end
+
+        -- 2. Плавный свайп пальцем с инерцией (только самый вложенный скролл-блок под пальцем)
+        local io = imgui.GetIO and imgui.GetIO() or nil
+        if not io or io.WantTextInput then return end
+        local st = SMART.tsStates[key]
+        if not st then
+            st = { armed = false, dragging = false, startX = 0, startY = 0, lastY = 0, vel = 0 }
+            SMART.tsStates[key] = st
+        end
+
+        local down = io.MouseDown and io.MouseDown[0]
+        local mx = io.MousePos and io.MousePos.x or -9999
+        local my = io.MousePos and io.MousePos.y or -9999
+        local wp = imgui.GetWindowPos and imgui.GetWindowPos() or nil
+        local ws = imgui.GetWindowSize and imgui.GetWindowSize() or nil
+        local inside = wp and ws and mx >= wp.x and mx <= (wp.x + ws.x) and my >= wp.y and my <= (wp.y + ws.y)
+
+        if down then
+            if st.dragging then
+                if SMART.tsHandledFrame ~= SMART.tsFrame then
+                    SMART.tsHandledFrame = SMART.tsFrame
+                    local dy = my - st.lastY
+                    if math.abs(dy) > 0.1 then
+                        imgui.SetScrollY(math.max(0, math.min(maxY, curY - dy)))
+                        st.vel = st.vel * 0.45 + (-dy) * 0.55
+                    end
+                    st.lastY = my
+                end
+            elseif inside and SMART.tsHandledFrame ~= SMART.tsFrame then
+                if not st.armed then
+                    st.armed = true
+                    st.startX, st.startY, st.lastY = mx, my, my
+                    st.vel = 0
+                else
+                    local adx = math.abs(mx - st.startX)
+                    local ady = math.abs(my - st.startY)
+                    if ady >= math.max(10, 12 * S) and ady > adx * 1.15 then
+                        st.dragging = true
+                        SMART.tsHandledFrame = SMART.tsFrame
+                        local dy = my - st.lastY
+                        imgui.SetScrollY(math.max(0, math.min(maxY, curY - dy)))
+                        st.vel = -dy
+                        st.lastY = my
+                    elseif adx >= math.max(14, 16 * S) and adx > ady * 1.25 then
+                        -- Горизонтальное движение (слайдер) — не перехватываем
+                        st.armed = false
+                    end
+                end
+            end
+        else
+            st.armed = false
+            st.dragging = false
+            if math.abs(st.vel) > 0.6 then
+                imgui.SetScrollY(math.max(0, math.min(maxY, curY + st.vel)))
+                st.vel = st.vel * 0.88
+            else
+                st.vel = 0
+            end
+        end
+    end
+end
+
 local function drawTopTargetBar()
     local st = getTargetStatus()
     local S = mobScale()
@@ -5023,6 +5118,7 @@ local function drawActions()
         if i % cols ~= 0 and i < #filtered then imgui.SameLine() end
     end
     if #filtered == 0 then imgui.TextColored(C_DIM, "В этой категории ничего не найдено.") end
+    SMART.touchScroll("##actgrid", false, false)
     imgui.EndChild()
     imgui.PopStyleColor(1)
 end
@@ -5161,6 +5257,7 @@ local function drawLaw(kind)
             end
         end
     end
+    SMART.touchScroll("##law", false, false)
     imgui.EndChild()
 end
 
@@ -5187,6 +5284,7 @@ local function drawNearby()
             quickOpen[0] = true
         end
     end
+    SMART.touchScroll("##nearbylist", false, false)
     imgui.EndChild()
 end
 
@@ -5343,6 +5441,7 @@ local function drawPatrol()
     imgui.SameLine()
     if imgui.Checkbox("Стат.##phs", ui.patrolHudStats) then settings.patrolHudStats = ui.patrolHudStats[0]; save() end
     if imgui.Checkbox("Цель (ID + статы)##pht", ui.patrolHudTarget) then settings.patrolHudTarget = ui.patrolHudTarget[0]; save() end
+    SMART.touchScroll("##patleft", false, false)
     imgui.EndChild()
 
     imgui.SameLine()
@@ -5444,7 +5543,9 @@ local function drawPatrol()
             imgui.TextColored(C_TEXT, patrol.log[i])
         end
     end
+    SMART.touchScroll("##patlog", false, false)
     imgui.EndChild()
+    SMART.touchScroll("##patright", false, false)
     imgui.EndChild()
 end
 
@@ -5638,6 +5739,7 @@ local function drawRadio()
             runText(line, { id = tostring(targetId[0]) })
         end
     end
+    SMART.touchScroll("##radiochild", false, false)
     imgui.EndChild()
     imgui.PushItemWidth(-115)
     imgui.InputTextWithHint("##newradio", "Новый шаблон для /r или /d...", newRadioBuf, ffi.sizeof(newRadioBuf))
@@ -5729,6 +5831,7 @@ local function drawCheatsheetAndNotes()
                 end
             end
 
+            SMART.touchScroll("##cheatscroll", false, false)
             imgui.EndChild()
             imgui.EndTabItem()
         end
@@ -5750,6 +5853,7 @@ local function drawCheatsheetAndNotes()
                     setString(noteUi.text, n.text)
                 end
             end
+            SMART.touchScroll("##nlist", false, false)
             imgui.EndChild()
 
             imgui.SameLine()
@@ -5778,6 +5882,7 @@ local function drawCheatsheetAndNotes()
                     save()
                 end
             end
+            SMART.touchScroll("##nedit", false, false)
             imgui.EndChild()
             imgui.EndTabItem()
         end
@@ -5810,6 +5915,7 @@ local function drawCheatsheetAndNotes()
             if #nicks == 0 then
                 imgui.TextColored(C_DIM, "База MDT пока пуста.\nЗаписи добавляются сами\nпри /su, /cuff, штрафах.")
             end
+            SMART.touchScroll("##mdtlist", false, false)
             imgui.EndChild()
 
             imgui.SameLine()
@@ -5840,6 +5946,7 @@ local function drawCheatsheetAndNotes()
                 for i = #evs, 1, -1 do
                     imgui.TextWrapped(evs[i])
                 end
+                SMART.touchScroll("##mdtev", false, false)
                 imgui.EndChild()
                 if imgui.Button(ic("TRASH") .. "Удалить досье##mdtdel") then
                     SMART.dossier[SMART.selectedNick] = nil
@@ -5849,6 +5956,7 @@ local function drawCheatsheetAndNotes()
             else
                 imgui.TextColored(C_DIM, "Выбери игрока слева, чтобы посмотреть его историю нарушений.\n\nMDT автоматически фиксирует всех, кому ты выдавал розыск, штраф, наручники, арест или /z, и предупредит тебя при повторной встрече!")
             end
+            SMART.touchScroll("##mdtdetail", false, false)
             imgui.EndChild()
             imgui.EndTabItem()
         end
@@ -5935,6 +6043,7 @@ do
                 a.fast = false; save()
             end
         end
+        SMART.touchScroll("##fastlistcfg", false, false)
         imgui.EndChild()
 
         if imgui.Button("Сбросить кнопки и иконки##rstfast", imgui.ImVec2(-1, 28)) then
@@ -5946,6 +6055,7 @@ do
             end
             save(); notify("Быстрое меню", "Кнопки и иконки сброшены", "info", 2.5)
         end
+        SMART.touchScroll("##setfastcfg", false, false)
         imgui.EndChild()
 
         imgui.SameLine()
@@ -5964,6 +6074,7 @@ do
         if not anyAvail then
             imgui.TextColored(C_DIM, "Все действия уже добавлены в быстрое меню!")
         end
+        SMART.touchScroll("##setfastadd", false, false)
         imgui.EndChild()
     end
 
@@ -6171,6 +6282,7 @@ do
                 save()
             end
         end
+        SMART.touchScroll("##sblist", false, false)
         imgui.EndChild()
 
         -- ПРАВАЯ КОЛОНКА: добавить новую кнопку на экран
@@ -6218,6 +6330,7 @@ do
             notify("Кнопка добавлена", "«" .. lbl .. "» появилась на экране. Можно перетащить пальцем!", "ok", 3.5)
         end
         imgui.PopStyleColor(1)
+        SMART.touchScroll("##sbadd", false, false)
         imgui.EndChild()
     end
 
@@ -6264,6 +6377,7 @@ do
             sh.status = okF and ("Сохранено: " .. info) or tostring(info)
             notify(okF and "Экспорт в .json" or "Ошибка экспорта", sh.status, okF and "ok" or "alert", 4.0)
         end
+        SMART.touchScroll("##sh_exp", false, false)
         imgui.EndChild()
 
         imgui.SameLine()
@@ -6310,6 +6424,7 @@ do
             imgui.Separator()
             imgui.TextColored(sh.statusOk and C_OK or C_BAD, sh.status)
         end
+        SMART.touchScroll("##sh_imp", false, false)
         imgui.EndChild()
     end
 
@@ -6389,6 +6504,7 @@ do
                 save()
             end
         end
+        SMART.touchScroll("##replist", false, false)
         imgui.EndChild()
 
         if R.editIdx > 0 and R.items[R.editIdx] then
@@ -6421,6 +6537,7 @@ do
                 imgui.EndPopup()
             end
         end
+        SMART.touchScroll("##rep_left", false, false)
         imgui.EndChild()
 
         -- ПРАВАЯ КОЛОНКА: Шаблон Arizona BB-Code + Предпросмотр + Копирование
@@ -6461,7 +6578,9 @@ do
         imgui.TextColored(C_DIM, "Предпросмотр BB-кода:")
         imgui.BeginChild("##repprev", imgui.ImVec2(0, 0), true)
         imgui.TextWrapped(bb)
+        SMART.touchScroll("##repprev", false, false)
         imgui.EndChild()
+        SMART.touchScroll("##rep_right", false, false)
         imgui.EndChild()
     end
 
@@ -6487,6 +6606,7 @@ do
             if imgui.Button(ic("ARROWS_ROTATE") .. "Заполнить из /stats##ldr_gostats", imgui.ImVec2(200, bh)) then
                 SMART.requestStatsAutofill()
             end
+            SMART.touchScroll("##ldr_locked", false, false)
             imgui.EndChild()
             imgui.PopStyleColor(1)
             return
@@ -6538,6 +6658,7 @@ do
                 if imgui.Button(ic("TRIANGLE_EXCLAMATION") .. "Выговор (/fwarn)##ld_fw", imgui.ImVec2(bw2, bh)) then SMART.runLeaderCmd("fwarn") end
                 imgui.SameLine()
                 if imgui.Button(ic("CHECK") .. "Снять (/unfwarn)##ld_ufw", imgui.ImVec2(bw2, bh)) then SMART.runLeaderCmd("unfwarn") end
+                SMART.touchScroll("##ldr_left", false, false)
                 imgui.EndChild()
 
                 imgui.SameLine()
@@ -6560,6 +6681,7 @@ do
                 end
                 imgui.Separator()
                 imgui.TextWrapped("Команды в чат: /sobes — 3-колоночное окно собеседования, /lfast — компактное Лидер Фаст-меню.")
+                SMART.touchScroll("##ldr_right", false, false)
                 imgui.EndChild()
                 imgui.EndTabItem()
             end
@@ -6597,6 +6719,7 @@ do
                         setString(L.edTextBuf, it.text or "")
                     end
                 end
+                SMART.touchScroll("##led_list", false, false)
                 imgui.EndChild()
 
                 imgui.SameLine()
@@ -6631,6 +6754,7 @@ do
                     L.edIdx = 0; setString(L.edLabelBuf, ""); setString(L.edTextBuf, "")
                     save()
                 end
+                SMART.touchScroll("##led_form", false, false)
                 imgui.EndChild()
                 imgui.EndTabItem()
             end
@@ -6680,7 +6804,9 @@ local function drawEditor()
             end
         end
     end
+    SMART.touchScroll("##edscroll", false, false)
     imgui.EndChild()
+    SMART.touchScroll("##edleft", false, false)
     imgui.EndChild()
 
     imgui.SameLine()
@@ -6775,6 +6901,7 @@ local function drawEditor()
     if imgui.Button(ic("ROTATE_LEFT") .. "Сброс") then
         copyDefaults(); loadEditor(0); save(); registerCommands()
     end
+    SMART.touchScroll("##edform", false, false)
     imgui.EndChild()
 end
 
@@ -6831,6 +6958,7 @@ local function drawSettings()
             if #SMART.statsFill.lastResult > 0 then
                 imgui.TextColored(C_OK, SMART.statsFill.lastResult)
             end
+            SMART.touchScroll("##setprof", false, false)
             imgui.EndChild()
 
             imgui.SameLine()
@@ -6883,6 +7011,7 @@ local function drawSettings()
                 end
                 imgui.PopStyleColor(1)
             end
+            SMART.touchScroll("##setsrv", false, false)
             imgui.EndChild()
             imgui.EndTabItem()
         end
@@ -6930,6 +7059,7 @@ local function drawSettings()
                         BG.release(); BG.custom.loadedName = nil
                         syncUi(); applyThemePreset(1)
                     end
+                    SMART.touchScroll("##uileft", false, false)
                     imgui.EndChild()
 
                     imgui.SameLine()
@@ -6977,6 +7107,7 @@ local function drawSettings()
                         drawGradientRect(imgui.GetWindowDrawList(), gp, imgui.ImVec2(gp.x + gw, gp.y + 14), false, 1.0)
                         imgui.Dummy(imgui.ImVec2(gw, 16))
                     end
+                    SMART.touchScroll("##uigrad", false, false)
                     imgui.EndChild()
                     imgui.EndTabItem()
                 end
@@ -7048,6 +7179,7 @@ local function drawSettings()
                             settings.bgAnimAlpha, settings.bgAnimSpeed = ui.bgAnimAlpha[0], ui.bgAnimSpeed[0]; save()
                         end
                     end
+                    SMART.touchScroll("##uibg", false, false)
                     imgui.EndChild()
                     imgui.EndTabItem()
                 end
@@ -7081,6 +7213,7 @@ local function drawSettings()
                     if imgui.Checkbox("Показывать иконки на кнопках##micons", ui.menuIcons) then
                         settings.menuIcons = ui.menuIcons[0]; save()
                     end
+                    SMART.touchScroll("##uiwinsz", false, false)
                     imgui.EndChild()
 
                     imgui.SameLine()
@@ -7106,6 +7239,7 @@ local function drawSettings()
                         settings.uiBorder, settings.actionCols = ui.uiBorder[0], ui.actionCols[0]
                         applyTheme(); save()
                     end
+                    SMART.touchScroll("##uigeom", false, false)
                     imgui.EndChild()
                     imgui.EndTabItem()
                 end
@@ -7149,6 +7283,7 @@ local function drawSettings()
             if imgui.SliderInt("Интервал /find (сек)", ui.autoFindSec, 4, 20) then ch = true end
             if imgui.Checkbox("Пауза /find рядом (<35м)", ui.autoFindPauseNear) then ch = true end
             if imgui.Checkbox("Скрывать повторы /find в чате", ui.autoFindHideChat) then ch = true end
+            SMART.touchScroll("##setaim", false, false)
             imgui.EndChild()
 
             imgui.SameLine()
@@ -7164,6 +7299,7 @@ local function drawSettings()
             if imgui.Checkbox("Убирать смайлы ) / ( из IC-чата", ui.rpChatStripSmiles) then ch = true end
             imgui.Separator()
             imgui.TextWrapped("Команды в чат: /pol — меню, /lfast — Лидер Фаст-меню, /sobes — 3-колоночное собеседование, /phdock — тач-док, /pfind [id] — авто /find, /phstop — стоп отыгровки, /ctime — часы + /time.\nЧтобы отправить фразу без автоформата, поставь «\\» в начале.")
+            SMART.touchScroll("##setfn", false, false)
             imgui.EndChild()
 
             if ch then
@@ -7395,6 +7531,7 @@ do
             imgui.TextColored(C_DIM, "Ничего не найдено по запросу «" .. qRaw .. "».")
             imgui.TextColored(C_DIM, "Попробуй: наручники, графика, конфиги, нарко, миранда, профиль, /stats...")
         end
+        SMART.touchScroll("##ph_gsearch_res", false, false)
         imgui.EndChild()
     end
 end
@@ -7483,9 +7620,19 @@ imgui.OnFrame(
 
             local updAvail = (SMART.UPD.state == "available")
             local hBtnH = math.max(24, math.floor(26 * S))
+            local scrW  = math.floor(32 * S)
             local updW  = updAvail and math.floor(118 * S) or math.floor(34 * S)
             local clsW  = math.floor(34 * S)
-            imgui.SetCursorPos(imgui.ImVec2(math.max(180, winSz.x - updW - clsW - 18), math.floor((hdrH - hBtnH) / 2)))
+            local rightGrpW = scrW * 2 + updW + clsW + 30
+            imgui.SetCursorPos(imgui.ImVec2(math.max(160, winSz.x - rightGrpW), math.floor((hdrH - hBtnH) / 2)))
+            if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##m_scrup", imgui.ImVec2(scrW, hBtnH)) then
+                SMART.tsArrowDir = -1
+            end
+            imgui.SameLine(0, 4)
+            if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##m_scrdn", imgui.ImVec2(scrW, hBtnH)) then
+                SMART.tsArrowDir = 1
+            end
+            imgui.SameLine(0, 8)
             if updAvail then imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.14, 0.56, 0.34, 0.95)) end
             local updBtnLbl = updAvail
                 and (ic("DOWNLOAD") .. "v" .. tostring(SMART.UPD.remoteVer) .. "##sbupd")
@@ -7501,6 +7648,7 @@ imgui.OnFrame(
                 menuOpen[0] = false
             end
             imgui.PopStyleColor(2)
+            SMART.tsFrame = (SMART.tsFrame or 0) + 1
 
             local bodyH = math.max(120, winH - hdrH)
             imgui.SetCursorPos(imgui.ImVec2(0, hdrH))
@@ -7548,6 +7696,7 @@ imgui.OnFrame(
                 imgui.PopStyleColor(1)
             end
 
+            SMART.touchScroll("##ph_sidebar", false, true)
             imgui.EndChild()
             imgui.PopStyleVar(1)
             imgui.PopStyleColor(1)
@@ -7575,6 +7724,7 @@ imgui.OnFrame(
             elseif activeTab == 11 then SMART.drawLeaderTab()
             end
 
+            SMART.touchScroll("##ph_content", false, false)
             imgui.EndChild()
             imgui.PopStyleVar(1)
             imgui.PopStyleColor(1)
@@ -7635,10 +7785,21 @@ imgui.OnFrame(
                 imgui.TextColored(C_BAD, ic("CROSSHAIRS") .. "Нет цели — выбери рядом")
             end
 
-            imgui.SameLine(imgui.GetWindowWidth() - math.floor(42 * S))
-            if imgui.Button("X##qclose", imgui.ImVec2(math.floor(32 * S), math.floor(28 * S))) then
+            local qScrW = math.floor(32 * S)
+            local qBtnH = math.floor(28 * S)
+            imgui.SameLine(math.max(120, imgui.GetWindowWidth() - qScrW * 3 - 26))
+            if imgui.Button((icOnly("ARROW_UP") ~= "" and icOnly("ARROW_UP") or "^") .. "##q_scrup", imgui.ImVec2(qScrW, qBtnH)) then
+                SMART.tsQuickDir = -1
+            end
+            imgui.SameLine(0, 4)
+            if imgui.Button((icOnly("ARROW_DOWN") ~= "" and icOnly("ARROW_DOWN") or "v") .. "##q_scrdn", imgui.ImVec2(qScrW, qBtnH)) then
+                SMART.tsQuickDir = 1
+            end
+            imgui.SameLine(0, 6)
+            if imgui.Button("X##qclose", imgui.ImVec2(qScrW, qBtnH)) then
                 quickOpen[0] = false
             end
+            SMART.tsFrame = (SMART.tsFrame or 0) + 1
 
             imgui.Separator()
             local listH = qws.y - math.floor(110 * S)
@@ -7662,6 +7823,7 @@ imgui.OnFrame(
                     if qn % 2 == 1 then imgui.SameLine() end
                 end
             end
+            SMART.touchScroll("##qlist", true, false)
             imgui.EndChild()
             imgui.PopStyleVar(1)
             imgui.PopStyleColor(1)
@@ -8584,6 +8746,7 @@ imgui.OnFrame(
         imgui.PushStyleColor(imgui.Col.Border, C_ACCENT)
 
         if imgui.Begin("##ph_interview", SMART.interviewOpen, imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoCollapse) then
+            SMART.tsFrame = (SMART.tsFrame or 0) + 1
             imgui.SetWindowFontScale(S * 0.92)
             local curW = imgui.GetWindowWidth()
             local who = st.canAct and (st.nick .. " [" .. st.id .. "]") or "не выбран"
@@ -8629,6 +8792,7 @@ imgui.OnFrame(
                 end
                 imgui.PopStyleColor(2)
             end
+            SMART.touchScroll("##iv_col1", false, false)
             imgui.EndChild()
             imgui.PopStyleColor(1)
 
@@ -8649,6 +8813,7 @@ imgui.OnFrame(
                 end
                 imgui.PopStyleColor(2)
             end
+            SMART.touchScroll("##iv_col2", false, false)
             imgui.EndChild()
             imgui.PopStyleColor(1)
 
@@ -8666,6 +8831,7 @@ imgui.OnFrame(
                     SMART.runInterviewItem(it, true)
                 end
             end
+            SMART.touchScroll("##iv_col3", false, false)
             imgui.EndChild()
             imgui.PopStyleColor(1)
         end
