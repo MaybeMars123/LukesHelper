@@ -51,7 +51,7 @@ local DEFAULT_COMMANDS = {
     "rentroom","hotel","bank","atm","deposit","withdraw","transfer","tax","insurance","lavka","storage",
     "warehouse","locker","safe","wardrobe","lmenu","gmenu","govmenu","invite","uninvite","giverank",
     "fwarn","unfwarn","blacklist","unblacklist","fmute","funmute","demote","dismiss","expel","gwarn",
-    "ungwarn","cuff","uncuff","gotome","ungotome","incar","arrest","su","unsu","clear","wanted","pursuit",
+    "ungwarn","cuff","uncuff","gotome","ungotome","ram","putobject","strafs","carm","scutes","demoute","giveticket","taketicket","incar","arrest","su","unsu","clear","wanted","pursuit",
     "find","pfind","afind","z","frisk","take","ticket","writeticket","unmask","bot","bk","taser","agenda",
     "giveplate","heal","cure","medcard","recept","givelic","lic","news","live","edit","adlist","mask",
     "armour","usedrugs","usemed","eat","drink","smoke","anim","anims","dance","sit","lay","hi","kiss",
